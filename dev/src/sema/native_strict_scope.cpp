@@ -598,6 +598,7 @@ class Check {
 #include "sema/native_strict_dispatch_tag.inc"
 #include "sema/native_strict_new_declarations.inc"
 #include "sema/native_strict_inline_slot.inc"
+#include "sema/native_strict_dormant_allocator.inc"
 #include "sema/native_strict_sequence.inc"
 #include "sema/native_strict_integer_comparison.inc"
 #include "sema/native_strict_dormant_concepts.inc"
@@ -3405,6 +3406,7 @@ class Check {
                     !sequence_declaration(td,item.lexical)&&
                     !tag_template(td,item.lexical)&&
                     !slot_template(td,item.lexical)&&
+                    !alloc_declaration(td,item.lexical)&&
                     !element_declaration(td,item.lexical)&&
                     !forwards_.declaration(td,item.lexical)&&
                     !unit_template(td,item.lexical)&&
@@ -3428,6 +3430,7 @@ class Check {
                     fixed_storage_use(a,item.lexical);
                     if(!sequence_concrete_alias(a,item.lexical)&&
                        !view_alias(a,item.lexical)&&!forwards_.policy_alias(a,item.lexical)&&!new_type_alias(a,item.lexical)&&
+                       !alloc_alias(a,item.lexical)&&
                        !type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)&&
                        !expected_provider_declaration_alias(a,item.lexical))type_alias(a.declared,d->location);
                 } else if(grouped_observation_&&(type_only_cv_result_alias(a)||type_only_remove_pointer_result_alias(a)))
@@ -3841,6 +3844,7 @@ public:
         if(!complete_tiny_objects())unknown(UINT32_MAX,"constant object has an unresolved construction or comparison");
         if(!audit_terminators())
             unknown(UINT32_MAX,"termination hook demand requires an interposition and runtime proof");
+        if(out_.findings.empty()&&!alloc_complete())unknown(UINT32_MAX,"unproved allocation or incomplete allocator declaration family");
         if(out_.findings.empty()&&!complete_slot())unknown(UINT32_MAX,"inline storage demand or incomplete declaration-only slot");
         if(!audit_dormant_predicates())
             unknown(UINT32_MAX,"classification predicate has external demand without a runtime proof");

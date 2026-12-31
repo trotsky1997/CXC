@@ -435,14 +435,14 @@
         slot_.owner=c;
         return true;
     }
-    bool slot_forward_pack(const Expr* e,const FunctionEntity* make) {
+    bool slot_forward_pack(const Expr* e,const FunctionEntity* make,const Binding* arg=nullptr) {
         const auto* rt=slot_.address->owner->parent;
         if(!e||e->kind!=ExprKind::PackExpansion||e->facts||!rt||!rt->entity||!rt->parent||!rt->parent->entity)
             return false;
         const auto* p=static_cast<const PackExpansionExpr*>(e)->pattern;
         if(!p||p->kind!=ExprKind::Call||p->facts)return false;
         const auto& call=static_cast<const CallExpr&>(*p);
-        const auto* arg=make->scope->bindings;
+        if(!arg)arg=make->scope->bindings;
         const auto* n=expected_id(call.callee);
         if(!arg||!arg->name||arg->next||call.arguments.size!=1||
            !expected_param_name(expected_id(call.arguments[0]),arg->name)||

@@ -211,8 +211,9 @@
         const VariableEntity* probe=nullptr;
         const ClassEntity* instance=nullptr;
         bool valid_tag=true,valid_elements=true,valid_traits=true,valid_guard=true,valid_shape=true;
-        bool valid_range=true,valid_sequence=true,valid_forward=true,valid_slot=true;
+        bool valid_range=true,valid_sequence=true,valid_forward=true,valid_slot=true,valid_allocator=true;
         const auto check_traits=[&](const SpecializationKey& key,const Entity* entity) {
+            if(!alloc_instance(key,entity)){valid_allocator=false;return false;}
             if(slot_specialization(key,entity)){valid_slot=false;return false;}
             valid_forward=view_instance(key,entity);
             valid_sequence=!sequence_.list||sequence_instance(key,entity);
@@ -227,7 +228,8 @@
         };
         if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,default_probes_,inert_class_templates_,record_formations_,
                                                      budget_,selected,probe,instance,check_traits,inline_instances_)) {
-            if(!valid_slot)unknown(UINT32_MAX,"unproved inline storage specialization requires a lifetime check");
+            if(!valid_allocator)unknown(UINT32_MAX,"allocator specialization requires an independent storage and lifetime proof");
+            else if(!valid_slot)unknown(UINT32_MAX,"unproved inline storage specialization requires a lifetime check");
             else if(!valid_forward)unknown(UINT32_MAX,"unaccounted specialization of a declaration-only opaque template");
             else if(!valid_sequence)unknown(UINT32_MAX,"specialization of declaration-only bounded integer sequence");
             else if(!valid_tag)unknown(UINT32_MAX,"specialization of declaration-only dispatch tag");
