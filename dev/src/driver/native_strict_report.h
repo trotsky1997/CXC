@@ -243,6 +243,7 @@ struct NativeStrictReport {
     std::size_t runtime_function_checks=0,runtime_call_checks=0,noexcept_function_checks=0,noexcept_expression_checks=0;
     std::size_t sdk_inert_type_alias_checks=0,sdk_header_inputs=0;
     std::size_t sdk_inert_opaque_alias_checks=0,sdk_inert_opaque_forward_checks=0,sdk_inert_opaque_demand_checks=0;
+    std::size_t enum_bitwise_declaration_checks=0;
     std::size_t byte_bridge_declaration_checks=0,byte_service_class_checks=0,byte_service_declaration_checks=0;
     std::size_t static_member_class_checks=0,static_member_declaration_checks=0,static_member_body_checks=0,
         static_member_runtime_calls=0,static_member_demand_checks=0,static_member_abi_checks=0,
@@ -891,6 +892,7 @@ struct NativeStrictReport {
             << ",\"exclusiveLoanChecks\":" << exclusive_loan_checks
             << ",\"lexicalLoanEnds\":" << lexical_loan_ends
             << ",\"mutableAliasWrites\":" << mutable_alias_writes
+            << ",\"enumBitwiseDeclarationChecks\":" << enum_bitwise_declaration_checks
             << ",\"byteBridgeDeclarationChecks\":" << byte_bridge_declaration_checks
             << ",\"byteServiceClassChecks\":" << byte_service_class_checks
             << ",\"byteServiceDeclarationChecks\":" << byte_service_declaration_checks

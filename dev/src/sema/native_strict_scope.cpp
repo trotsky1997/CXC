@@ -45,7 +45,7 @@ struct NativeStrictTemplateAudit {
         const auto* predicate=a.function_constraint(f);
         return !HeadOf(f)||predicate==a.template_constraint(HeadOf(f))?predicate:nullptr;
     }
-    enum class Role { RemoveReference,Forward,EnumExchange,UnionExchange,Advance,Next,Previous,Distance };
+    enum class Role { RemoveReference,Forward,EnumExchange,UnionExchange,Advance,Next,Previous,Distance,IntegralProjection };
     struct Pattern {
         Role role;
         const ClassEntity* transform;
@@ -53,6 +53,7 @@ struct NativeStrictTemplateAudit {
         bool iterator() const {
             return role==Role::Advance||role==Role::Next||role==Role::Previous||role==Role::Distance;
         }
+        bool integral() const {return role==Role::IntegralProjection;}
         bool exchange() const {return role==Role::EnumExchange||role==Role::UnionExchange;}
     };
     using Patterns=std::unordered_map<const FunctionEntity*,Pattern>;
@@ -478,6 +479,8 @@ class Check {
 #include "sema/native_strict_reference_cast.inc"
 #include "sema/native_strict_exchange.inc"
 #include "sema/native_strict_default_probe.inc"
+#include "sema/native_strict_integral_guard.inc"
+#include "sema/native_strict_integral_projection.inc"
 #include "sema/native_strict_inert_function.inc"
 #include "sema/native_strict_record_comparison.inc"
 #include "sema/native_strict_template_record.inc"
@@ -613,7 +616,7 @@ class Check {
     }
     void check_inert_demands() {
         if(!audit_cv_compositions()||!audit_unary_predicates()||!audit_remove_pointer_patterns()||
-           !audit_inert_functions())return;
+           !audit_integral_guards()||!audit_inert_functions())return;
         if(deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
            inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty()&&
            default_probes_.empty()&&inert_class_templates_.empty()&&type_tags_.empty())return;
@@ -1206,6 +1209,7 @@ class Check {
     // but this proof neither requests layout nor admits object/pointer values.
     // Only exact direct tag lookup, never a spelling or trusted header.
 #include "sema/native_strict_static_services.inc"
+#include "sema/native_strict_enum_bitwise.inc"
     bool static_scalar_class(const ClassDecl& decl) {
         const auto& spec=decl.specifier;
         const auto* written=spec.kind==DeclSpecKind::Class?spec.class_specifier:nullptr;
@@ -3115,7 +3119,7 @@ class Check {
                     if(!f.body.ctor_initializer)observe_expected_provider_alias_prototype(f.declared,item.lexical);
                     break;
                 }
-                if(byte_bridge(f,entity))break;
+                if(byte_bridge(f,entity)||enum_bit_operation(f,entity,item.lexical))break;
                 if(entity && entity->is_consteval) {register_immediate(f,entity);break;}
                 if(!entity || !entity->defined || entity->member || entity->templated || !f.body.body ||
                     f.body.try_block || f.body.ctor_initializer || !binding_identity(f.declared) || !entity->type ||
@@ -3166,6 +3170,7 @@ class Check {
                     !expected_provider_unexpected_template(td,item.lexical)&&
                     !expected_provider_primary_template(td,item.lexical)&&
                     !expected_provider_void_forward_template(td,item.lexical)&&
+                    !integral_guard_declaration(td,item.lexical)&&
                     !inert_function_template(td,item.lexical)&&
                     !inert_template_record(td,item.lexical)&&
                     !iterator_traits_declaration(td,item.lexical)&&

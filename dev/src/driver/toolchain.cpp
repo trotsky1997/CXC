@@ -2859,6 +2859,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 checked_functions = std::move(result.checked_functions);
                 checked_static_members=std::move(result.checked_static_members);
                 static_member_calls=std::move(result.static_member_calls);
+                strict->enum_bitwise_declaration_checks+=result.enum_bitwise_declaration_checks;
                 strict->byte_bridge_declaration_checks+=result.byte_bridge_declaration_checks;
                 strict->byte_service_class_checks+=result.byte_service_class_checks;
                 strict->byte_service_declaration_checks+=result.byte_service_declaration_checks;

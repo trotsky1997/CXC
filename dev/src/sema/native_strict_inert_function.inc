@@ -13,7 +13,7 @@
            f->extern_instantiation||f->instantiation!=FactState::NotStarted||!f->defined||f->unanalyzed_body||
            f->definition_location!=d.location+1||!f->inline_member||!f->is_inline||f->deleted||
            f->used||f->definition_demanded||f->demand_node||
-           f->demands||f->last_demand||f->constraint_predicate||f->is_operator||
+           f->demands||f->last_demand||f->constraint_predicate||
            f->noexcept_pending||graph_.throw_specification(f)||
            f->internal_linkage||f->c_linkage||f->builtin!=BuiltinFunction::None||!explicit_abi_supported(f)||
            f->owner!=owner||!f->name||b->name!=f->name||b->kind!=BindingKind::Function||
@@ -42,6 +42,11 @@
         if(!found)return false;
         const ConstraintPredicate* predicate=nullptr;
         if(!NativeStrictTemplateAudit::constraint(analyzer_,f,predicate))return false;
+        if(!iterator&&!predicate&&!integral_aliases_.empty()&&integral_signature(d,f,h->parameters[0])) {
+            ++out_.lookup_identity_checks;
+            return true;
+        }
+        if(f->is_operator)return false;
         if(iterator) {
             if(predicate||!iterator_algorithm(d,f,h))return false;
         }else if(predicate) {
@@ -59,7 +64,7 @@
             inert_functions_.contains(f->primary)||inert_functions_.contains(PatternOf(f))));
     }
     bool audit_inert_functions() {
-        if(inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&iterator_traits_.empty())return true;
+        if(inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&iterator_traits_.empty()&&integral_guards_.empty())return true;
         for(const auto& [primary,projection]:iterator_traits_) {
             if(!step(primary->templ->definition->location))return false;
             if(!projection.partial) {
@@ -83,7 +88,11 @@
         }
         for(const auto& [f,pattern]:inert_functions_) {
             if(!step(f->definition_location-1))return false;
-            if(pattern.iterator()) {
+            if(pattern.integral()) {
+                if(!integral_guards_.contains(pattern.transform)||definitions_.contains(f)||template_patterns_.contains(f)) {
+                    unknown(f->definition_location-1,"invalid declaration-only integral projection identity");return false;
+                }
+            }else if(pattern.iterator()) {
                 if(!iterator_traits_.contains(pattern.projection)||definitions_.contains(f)||template_patterns_.contains(f)) {
                     unknown(f->definition_location-1,"invalid declaration-only iterator operation identity");return false;
                 }
@@ -102,6 +111,9 @@
                 if(f&&f->primary&&inert_functions_.contains(f->primary)&&inert_functions_.at(f->primary).iterator()) {
                     unknown(UINT32_MAX,"explicit instantiation of a declaration-only iterator operation");return false;
                 }
+                if(f&&f->primary&&inert_functions_.contains(f->primary)&&inert_functions_.at(f->primary).integral()) {
+                    unknown(UINT32_MAX,"explicit instantiation of a declaration-only integral projection");return false;
+                }
                 const bool exchange=f&&f->primary&&inert_functions_.contains(f->primary)&&
                     inert_functions_.at(f->primary).exchange();
                 unknown(UINT32_MAX,exchange?"explicit instantiation of a declaration-only exchange template":
@@ -111,17 +123,20 @@
         const FunctionEntity* selected=nullptr;
         const VariableEntity* probe=nullptr;
         const ClassEntity* instance=nullptr;
-        bool valid_traits=true;
+        bool valid_traits=true,valid_guard=true;
         const auto check_traits=[&](const SpecializationKey& key,const Entity* entity) {
             valid_traits=iterator_traits_.empty()||iterator_traits_instance(key,entity);
-            return valid_traits;
+            valid_guard=integral_guards_.empty()||integral_guard_instance(key,entity);
+            return valid_traits&&valid_guard;
         };
         if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,default_probes_,inert_class_templates_,
                                                      budget_,selected,probe,instance,check_traits)) {
             if(!valid_traits)unknown(UINT32_MAX,"specialization outside type-only iterator traits");
+            else if(!valid_guard)unknown(UINT32_MAX,"specialization outside declaration-only integral selector");
             else if(instance)unknown(instance->templ->definition->location,"specialization of a declaration-only class template");
             else if(probe)unknown(probe->templ->location,"specialization of a declaration-only default probe or observer");
-            else if(selected)unknown(selected->definition_location-1,inert_functions_.at(selected).iterator()?
+            else if(selected)unknown(selected->definition_location-1,inert_functions_.at(selected).integral()?
+                "specialization of a declaration-only integral projection":inert_functions_.at(selected).iterator()?
                 "specialization of a declaration-only iterator operation":inert_functions_.at(selected).exchange()?
                 "specialization of a declaration-only exchange template":
                 "specialization of a declaration-only reference cast template");
