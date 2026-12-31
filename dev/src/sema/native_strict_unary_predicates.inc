@@ -106,6 +106,8 @@
         if(arg.pack||arg.expression||!name||name->components.size!=2||!primary||!primary->templ||
            !primary->templ->partial_positions||primary->templ->partials||
            !f->arguments[0]||!checked_type(f->arguments[0]))return false;
+        if(opt_.primary&&f->arguments[0]->kind==TypeKind::Class&&
+           ClassOf(f->arguments[0])==opt_.formation)return opt_predicate(c,name);
         const auto* type=element_formation(f->arguments[0],name->last(),ElementRole::Wrapper);
         if(!type||!same_type(type,p->type)||!selector_written_type_arg(name->last().arguments[0],p->name))
             return false;

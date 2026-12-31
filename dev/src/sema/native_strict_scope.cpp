@@ -49,6 +49,12 @@ struct NativeStrictTemplateAudit {
         c=a.function_constraint(f);
         return c==a.template_constraint(HeadOf(f));
     }
+    static const ConstraintPredicate* dormant_condition(const Analyzer& a,const FunctionEntity* f) {
+        return a.function_constraint(f);
+    }
+    static const ConstraintPredicate* dormant_condition(const Analyzer& a,const TemplateHead* h) {
+        return a.template_constraint(h);
+    }
     static bool unconstrained(const Analyzer& a,const TemplateHead* h) {
         return !a.template_constraint(h);
     }
@@ -128,6 +134,7 @@ struct NativeStrictTemplateAudit {
     template<class CheckClass>
     static bool none_selected(const Analyzer& analyzer,
                               const Patterns& patterns,const Probes& probes,const Classes& classes,const Formations& formations,
+                              const Formations& dependent_owners,
                               std::size_t& budget,const FunctionEntity*& selected,const VariableEntity*& probe,
                               const ClassEntity*& instance,const CheckClass& check_class,
                               const std::unordered_set<const FunctionEntity*>& deferred) {
@@ -155,6 +162,19 @@ struct NativeStrictTemplateAudit {
         const bool complete=cache.visit_bounded(slots,[&](const SpecializationKey& key,Entity* const& entity) {
             if(!key.primary||!entity)return false;
             if(!check_class(key,entity))return false;
+            // A deferred owner has only its own template argument and
+            // uncompleted operand/union/test formations. The introducing
+            // AST sites and exact key multiplicities were checked first.
+            if(!dependent_owners.empty()&&entity->kind==EntityKind::Class) {
+                const auto* c=static_cast<const ClassEntity*>(entity);
+                auto it=dependent_owners.find(c);
+                if(it!=dependent_owners.end()) {
+                    const auto* f=c->templ;
+                    return f&&f->pattern==key.primary&&f->arguments==key.arguments&&
+                        f->argument_count==1&&key.count==1&&f->dependent&&
+                        f->dependent_repeats==it->second&&!c->complete&&!c->scope;
+                }
+            }
             // Reconcile every dependent formation of checked descriptor
             // and pair declarations, including shared canonical arguments.
             if(!formations.empty()&&entity->kind==EntityKind::Class&&
@@ -601,6 +621,7 @@ class Check {
 #include "sema/native_strict_new_declarations.inc"
 #include "sema/native_strict_inline_slot.inc"
 #include "sema/native_strict_dormant_allocator.inc"
+#include "sema/native_strict_dormant_optional.inc"
 #include "sema/native_strict_sequence.inc"
 #include "sema/native_strict_integer_comparison.inc"
 #include "sema/native_strict_dormant_concepts.inc"
@@ -3422,6 +3443,7 @@ class Check {
                     !tag_template(td,item.lexical)&&
                     !slot_template(td,item.lexical)&&
                     !alloc_declaration(td,item.lexical)&&
+                    !opt_declaration(td,item.lexical)&&
                     !element_declaration(td,item.lexical)&&
                     !forwards_.declaration(td,item.lexical)&&
                     !unit_template(td,item.lexical)&&
@@ -3862,6 +3884,7 @@ public:
         if(!complete_tiny_objects())unknown(UINT32_MAX,"constant object has an unresolved construction or comparison");
         if(!audit_terminators())
             unknown(UINT32_MAX,"termination hook demand requires an interposition and runtime proof");
+        if(out_.findings.empty()&&!opt_complete())unknown(UINT32_MAX,"engaged owner requires independent storage and lifetime proof");
         if(out_.findings.empty()&&!alloc_complete())unknown(UINT32_MAX,"unproved allocation or incomplete allocator declaration family");
         if(out_.findings.empty()&&!complete_slot())unknown(UINT32_MAX,"inline storage demand or incomplete declaration-only slot");
         if(!audit_dormant_predicates())
