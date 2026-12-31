@@ -7,6 +7,7 @@
 #include "syntax/ast.h"
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace sema::strict_interface {
 using namespace syntax;
@@ -19,6 +20,31 @@ class Forwards {
     std::unordered_set<const ClassEntity*> declarations_,expected_;
     std::unordered_map<const Entity*,const Binding*> aliases_;
     const Decl* deferred_=nullptr;
+    // A diagnostic owner can name the narrow character policy before
+    // or after its explicit specialization. Both roles must close on the
+    // same class. An unrelated second forward is never discharged.
+    const ClassEntity *repeated_=nullptr,*narrow_=nullptr;
+    const Decl *repeat_site_=nullptr,*narrow_site_=nullptr;
+    struct ViewRequest { const ClassEntity* primary; const Decl* site; };
+    std::vector<ViewRequest> pending_views_;
+    unsigned first_policy_request_=0;
+    bool policy_repeat(const TemplateDecl& t,const ClassEntity* cls,const TemplateHead* h) {
+        if(repeated_||!s.step(t.location)||cls->key!=TokenKind::KW_STRUCT||h->count!=1||cls->complete||cls->scope||
+           cls->templ->definition||cls->templ->partials||cls->templ->partial_positions||
+           (h->defaults&&h->defaults[0])||(h->default_values&&h->default_values[0]))return false;
+        // Merged heads retain the first declaration's parameter identity.
+        // A bare, type-only redeclaration has no use of its local name.
+        // Require equivalence at the same canonical positional parameter.
+        const auto* w=t.parameters->parameters[0];
+        const auto* p=h->parameters[0];
+        if(!w||!w->name||w->kind!=TemplateParameterKind::Type||w->pack||w->default_type||w->default_value||
+           w->parameters||w->declarator||!w->specifiers.empty()||p->template_template||p->non_type||
+           p->pack||p->index||p->depth||!p->canonical||!s.same_type(p->type,p->canonical->type))return false;
+        repeated_=cls;
+        repeat_site_=&t;
+        ++s.out_.lookup_identity_checks;
+        return true;
+    }
     bool argument(const TemplateArgument& a,const Type* t) {
         if(a.pack||a.expression||!a.type||a.type->specifiers.size!=1||
            !s.selector_empty_declarator(a.type->declarator)||!s.checked_type(t)||t->cv||
@@ -34,9 +60,19 @@ class Forwards {
            !s.invoke_component(n->last(),count)||!f||f->role!=TemplateRole::Specialization||
            !declarations_.contains(f->pattern)||!s.invoke_tag(f->pattern,owner,n->last())||
            f->dependent||f->argument_count!=count||!f->arguments||!s.same_type(c->type,t)||
-           f->pattern->templ->head->count!=count||f->specialization_location!=n->last().location||
+           f->pattern->templ->head->count!=count||
            f->alias_stand_in||f->partial||f->explicit_instantiation||f->extern_instantiation||
            f->primary_arguments||!argument(n->last().arguments[0],f->arguments[0]))return nullptr;
+        if(count==1&&c->complete&&f->explicit_specialization&&c->key==TokenKind::KW_STRUCT) {
+            if(narrow_||!f->pattern||f->pattern->owner!=owner)return nullptr;
+            const bool defined=s.units_.narrow==c;
+            if(!defined&&f->specialization_location!=n->last().location)return nullptr;
+            first_policy_request_=defined?0u:n->last().location;
+            narrow_=c;
+            narrow_site_=&site;
+            return c;
+        }
+        if(f->specialization_location!=n->last().location)return nullptr;
         if(c->complete||c->scope||c->layout!=FactState::NotStarted||f->definition||
            f->definition_parameters||f->definition_state!=FactState::NotStarted||f->explicit_specialization)
             deferred_=&site;
@@ -82,6 +118,9 @@ public:
            c->type->target!=target_model::Target::Linux||ClassOf(c->type)!=c||c->type->cv)return false;
         const auto* scope=h->parameters[0]->owner;
         if(!scope||scope->parent!=owner||scope->kind!=ScopeKind::TemplateParameters||scope->directives)return false;
+        if(declarations_.contains(c))return policy_repeat(t,c,h);
+        const bool candidate=c->key==TokenKind::KW_CLASS&&h->count==2&&f->partial_positions==2&&
+            !f->partials&&!f->definition&&!c->complete&&!c->scope&&h->defaults&&!h->defaults[0]&&h->defaults[1];
         for(unsigned i=0;i<h->count;++i) {
             const auto* p=h->parameters[i];
             if(!s.step(t.location)||!p||p->owner!=scope||!s.selector_type_head(t.parameters->parameters[i],p,
@@ -89,11 +128,16 @@ public:
             if(h->defaults&&h->defaults[i]) {
                 // A later redeclaration can add defaults. Do not treat it
                 // as part of the initial declaration, or authorize its use.
-                if(Audit::default_point(s.analyzer_,h,i)<=tag->ordinal)return false;
-                deferred_=&t;
+                const auto added=Audit::default_point(s.analyzer_,h,i);
+                if(!candidate) {
+                    if(added<=tag->ordinal)return false;
+                    deferred_=&t;
+                }else if(added?added<=tag->ordinal||s.views_.primary:s.views_.primary!=c)return false;
             }
         }
-        if(f->partials||f->partial_positions) {
+        if(candidate) {
+            pending_views_.push_back({c,&t});
+        }else if(f->partials||f->partial_positions) {
             if(c->key!=TokenKind::KW_CLASS)return false;
             deferred_=&t;
         }
@@ -134,7 +178,8 @@ public:
             for(unsigned j=0;j<i;++j)if(parts[j]==policy)return false;
             parts[i]=policy;
         }
-        for(unsigned i=0;i<count;++i)if(!expected_.insert(parts[i]).second)return false;
+        for(unsigned i=0;i<count;++i)
+            if(parts[i]!=narrow_&&!expected_.insert(parts[i]).second)return false;
         if(!aliases_.emplace(b->entity,b).second)return false;
         ++s.out_.lookup_identity_checks;
         return true;
@@ -148,7 +193,21 @@ public:
         return f&&f->pattern==key.primary&&f->arguments==key.arguments&&f->argument_count==key.count&&
             !f->dependent_repeats&&expected_.erase(c)==1;
     }
+    bool narrow_alias(const ClassEntity* c) const {return narrow_&&narrow_==c;}
+    unsigned policy_point(const ClassEntity* c,unsigned written) const {
+        return narrow_alias(c)&&first_policy_request_?first_policy_request_:written;
+    }
+    bool earlier_view(const ClassEntity* c) const {return c&&declarations_.contains(c);}
     void finish() {
+        if(repeated_&&(!narrow_||repeated_!=s.units_.policy||narrow_->templ->pattern!=repeated_))
+            s.unknown(repeat_site_->location,"duplicate unpaired opaque policy declaration");
+        if(narrow_&&(!repeated_||narrow_!=s.units_.narrow||narrow_->templ->pattern!=s.units_.policy))
+            s.unknown(narrow_site_->location,"unproved specialization of an opaque policy argument");
+        for(const auto& request:pending_views_) {
+            if(!s.step(request.site->location))return;
+            if(request.primary!=s.views_.primary||request.primary!=s.loan_.text||!s.loan_.complete)
+                s.unknown(request.site->location,"opaque view not bound to checked borrowing and character families");
+        }
         if(deferred_)s.unknown(deferred_->location,"completion or later default on a declaration-only class template");
         if(!expected_.empty())s.unknown(UINT32_MAX,"incomplete opaque policy alias formation audit");
     }

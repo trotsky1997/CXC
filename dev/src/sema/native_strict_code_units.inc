@@ -380,8 +380,10 @@
            f->partial||f->alias_stand_in||f->primary_arguments||
            // One default per alias. Finishing the audited narrow class also
            // forms the policy in the partial and its member alias.
+           // A separately audited owner alias accounts for one more
+           // request only for that same narrow explicit specialization.
            f->dependent_repeats!=unsigned(views_.primary&&key.primary==units_.policy)+
-               2u*unsigned(view_complete_&&c==units_.narrow)||f->definition||
+               2u*unsigned(view_complete_&&c==units_.narrow)+unsigned(forwards_.narrow_alias(c))||f->definition||
            f->definition_parameters||c->owner!=f->pattern->owner||c->name!=f->pattern->name)return false;
         if(c==units_.position) {
             if(units_.position_seen)return false;
@@ -395,7 +397,7 @@
         if(slot<0||!units_.roles[slot].written)return false;
         auto& r=units_.roles[slot];
         if(key.primary==units_.policy) {
-            if(r.derived||!f->explicit_specialization||f->specialization_location!=r.written->name->last().location||
+            if(r.derived||!f->explicit_specialization||f->specialization_location!=forwards_.policy_point(c,r.written->name->last().location)||
                (!slot?c!=units_.narrow:c->scope->bindings!=nullptr)||c->base_count!=1||!c->bases||
                c->bases->is_virtual||c->bases->access!=Access::Public||c->bases->offset||c->bases->next)return false;
             r.derived=c;

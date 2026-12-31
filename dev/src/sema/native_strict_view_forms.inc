@@ -48,13 +48,41 @@
         const auto* p=h->parameters[0];
         const auto* q=h->parameters[1];
         const auto* param=t.parameters->parameters[1];
-        const auto* block=p->owner;
+        const auto added=NativeStrictTemplateAudit::default_point(analyzer_,h,1);
+        const auto* block=h->default_scopes?h->default_scopes[1]:nullptr;
+        if(!added) {
+            if(block!=p->owner)return false;
+        }else {
+            // The later default belongs to its own lexical parameter
+            // scope. Bind both names at that declaration, not in the
+            // outer namespace or the first forward declaration.
+            if(!forwards_.earlier_view(c)||loan_.text!=c||!loan_.complete||!block||!q||
+               block==p->owner||added<=h->ordinal||block->kind!=ScopeKind::TemplateParameters||
+               !isolated_at(scope,added))return false;
+            const auto* b=block->bindings;
+            for(unsigned i=0;i<2;++i,b=b->next) {
+                const auto* original=h->parameters[i];
+                const auto* w=t.parameters->parameters[i];
+                if(!w||!b||b->kind!=BindingKind::Type||b->declared_in!=block||b->name!=w->name||
+                   b->hidden||b->invisible||!b->ordinal||b->ordinal>added||!b->entity||
+                   b->entity->kind!=EntityKind::TemplateParameter||!same_type(b->type,original->type))return false;
+                const auto* local=static_cast<const TemplateParameterEntity*>(b->entity);
+                if(local->owner!=block||local->name!=w->name||local->canonical!=original->canonical||
+                   local->template_template||local->non_type||local->pack||local->depth||local->index!=i)return false;
+                (i?q:p)=local;
+            }
+            // The lexical list ends in the original class binding,
+            // reintroduced at the later declaration. Its ordinal is
+            // still the first point, not this default's definition.
+            if(!b||b->next||b->entity!=c||b->kind!=BindingKind::Type||b->name!=c->name||
+               b->introduced_by_using||b->invisible||b->hidden||b->ordinal<=h->ordinal||
+               b->ordinal>=added||!same_type(b->type,c->type))return false;
+        }
         const auto* n=invocation_name(h->defaults[1]);
         if(!block||block->parent!=scope||block->directives||!param||!q||q->owner!=block||!q->name||
            !selector_type_head(t.parameters->parameters[0],p,block,0,false,nullptr,
                                h->default_values?h->default_values[0]:nullptr)||
-           param->default_type!=h->defaults[1]||!view_policy(n,p->name)||p->name==units_.policy->name||
-           NativeStrictTemplateAudit::default_point(analyzer_,h,1)!=0)return false;
+           param->default_type!=h->defaults[1]||!view_policy(n,p->name)||p->name==units_.policy->name)return false;
         // Check the parameter identity independently of its policy default.
         if(param->kind!=TemplateParameterKind::Type||param->pack||param->default_value||param->name!=q->name||
            q->non_type||q->template_template||q->pack||q->index!=1||!q->canonical||
@@ -138,7 +166,9 @@
         if(!writer_instance(key,e)||!decimal_instance(key,e)||!expansion_instance(key,e)||
            !rounding_instance(key,e))return false;
         if(!views_.primary||(key.primary!=views_.primary&&e!=views_.dependent))return unit_instance(key,e,opaque_source);
-        if(opaque_source)return false;
+        // loan_formation has consumed the exact two-argument key
+        // and its request count. Do not also charge the view partial.
+        if(opaque_source)return loan_.complete&&loan_.text==views_.primary&&key.primary==loan_.text&&e!=views_.dependent;
         if(!e||e->kind!=EntityKind::Class)return false;
         const auto* c=static_cast<const ClassEntity*>(e);
         const auto* f=c->templ;
