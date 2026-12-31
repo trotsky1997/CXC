@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Only exact member comparisons of the two already-verified fields.
 // No selected comparison or element operation is admitted by this rule.
-    bool inert_record_member(const ClassEntity* c,const Binding* b,const FunctionEntity* f,uint32_t location,bool explicit_tag=false) {
+    bool inert_record_member(const ClassEntity* c,const Binding* b,const FunctionEntity* f,uint32_t location,bool explicit_tag=false,bool nt=false) {
         return f&&b&&b->kind==BindingKind::Function&&b->access==Access::Public&&!b->introduced_by_using&&
             b->declared_in==c->scope&&!b->hidden&&!b->invisible&&binding_identity(b)&&f->has_implicit_object()&&
             f->owner==c->scope&&f->name==b->name&&!f->is_virtual&&f->is_constexpr&&!f->is_consteval&&
@@ -9,7 +9,7 @@
             !f->implicit&&!f->defaulted&&!f->deleted&&!f->instantiated&&!f->primary&&!PatternOf(f)&&!ArgumentsOf(f)&&
             !f->explicit_specialization&&!f->explicit_instantiation&&!f->extern_instantiation&&
             f->instantiation==FactState::NotStarted&&!f->unanalyzed_body&&!f->used&&!f->definition_demanded&&
-            !f->demand_node&&!f->demands&&!f->last_demand&&!f->exception_spec&&!f->noexcept_pending&&
+            !f->demand_node&&!f->demands&&!f->last_demand&&f->exception_spec==nt&&(!nt||f->nothrow)&&!f->noexcept_pending&&
             !f->default_arguments&&explicit_abi_supported(f);
     }
     static bool record_operation(const Expr* e,TokenKind op,const Identifier* field,const Identifier* parameter,

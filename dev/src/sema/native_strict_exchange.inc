@@ -33,7 +33,7 @@
         return x.type?(!x.operand&&expected_param_name(transform_name(x.type),type)):
             x.parenthesized&&expected_param_name(expected_id(x.operand),type);
     }
-    bool exchange_trait(const Expr* e,const Identifier* type,GnuTrait kind) {
+    bool exchange_trait(const Expr* e,const Identifier* type,GnuTrait kind,const Identifier* other=nullptr) {
         if(!e||e->kind!=ExprKind::BuiltinTrait||e->facts)return false;
         const auto& trait=static_cast<const BuiltinTraitExpr&>(*e);
         const bool assign=kind==GnuTrait::IsTriviallyAssignable||kind==GnuTrait::IsNothrowAssignable;
@@ -42,7 +42,7 @@
         for(uint32_t i=0;i<trait.types.size;++i) {
             const auto* x=trait.types[i];
             if(!x||x->specifiers.size!=1||x->specifiers[0].kind!=DeclSpecKind::Name||
-               !expected_param_name(x->specifiers[0].name,type))return false;
+               !expected_param_name(x->specifiers[0].name,i&&other?other:type))return false;
             if(i||assign) {
                 if(!cast_reference_declarator(x->declarator,i?TokenKind::OP_LAND:TokenKind::OP_AMP,true,false))return false;
             }else if(!selector_empty_declarator(x->declarator))return false;
@@ -114,10 +114,14 @@
         return f&&f->owner==owner&&f->name==n->last().identifier&&found!=inert_functions_.end()&&
             found->second.role==InertRole::RemoveReference?f:nullptr;
     }
-    bool exchange_body(const FunctionDecl& d,const FunctionEntity* f,const TemplateParameterEntity* p,bool moving) {
+    bool exchange_body(const FunctionDecl& d,const FunctionEntity* f,const TemplateParameterEntity* p,InertRole role,
+                       const ConstraintPredicate* predicate=nullptr) {
+        const bool replace=role==InertRole::ReplaceExchange;
+        const bool pointer=role==InertRole::PointerExchange;
+        const bool imported=role==InertRole::MoveExchange;
         const auto& body=d.body;
         if(f->body!=&body||body.try_block||body.ctor_initializer||body.reserved_call||!body.body||
-           body.body->items.size!=3||body.body->function_body_syntax)return false;
+           body.body->items.size!=3||body.body->function_body_syntax!=(replace?kOrdinaryReturn:0))return false;
         const auto* block=f->scope->children;
         if(!block||block->kind!=ScopeKind::Block||block->parent!=f->scope||block->next_sibling||
            block->children||!block->bindings||block->bindings->next)return false;
@@ -136,18 +140,21 @@
         if(!var||!var->name||var->owner!=block||var->is_static||var->is_extern||var->is_thread_local||
            var->is_constexpr||var->member||var->structured_binding||var->constructor||var->c_scope_cleanup||
            b!=block->bindings||b->kind!=BindingKind::Variable||b->declared_in!=block||b->name!=var->name||
-           !same_type(b->type,var->type)||!same_type(var->type,p->type)||
-           !q||q->attributes||q->nested||q->abstract||q->pack!=PackPosition::None||!q->pointers.empty()||
+           !same_type(b->type,var->type)||!same_type(var->type,pointer?f->type->params[0]->element:p->type)||
+           !q||q->attributes||q->nested||q->abstract||q->pack!=PackPosition::None||
+           (pointer?!cast_reference_declarator(q,TokenKind::OP_STAR,false,false):!q->pointers.empty())||
            !q->suffixes.empty()||!expected_param_name(q->name,var->name)||!init||
-           init->kind!=InitializerKind::Assign||!init->arguments.empty())return false;
+           (imported?(init->kind!=InitializerKind::Parenthesized||init->arguments.size!=1||init->expression):
+            (init->kind!=InitializerKind::Assign||!init->arguments.empty())))return false;
         const auto* entry=graph_.names.find(block,var->name);
         const auto* a=f->scope->bindings;
         if(!entry||entry->value!=b||var->name==a->name||var->name==a->next->name)return false;
         const Identifier* names[]={a->name,a->next->name,var->name};
         const FunctionEntity* helper=nullptr;
         for(unsigned i=0;i<3;++i) {
-            const Expr* rhs=init->expression;
-            if(i) {
+            const Expr* rhs=imported?init->arguments[0]:init->expression;
+            if(i==2&&replace)rhs=inert_return(body.body->items[2]);
+            else if(i) {
                 const auto* stmt=body.body->items[i];
                 if(!stmt||stmt->kind!=StmtKind::Expression||!step(stmt->location))return false;
                 const auto* e=static_cast<const ExpressionStmt*>(stmt)->expression;
@@ -157,16 +164,23 @@
                    !unqualified_id(op.left,names[i-1]))return false;
                 rhs=op.right;
             }
-            if(moving) {
+            if(i==1&&replace) {
+                if(!helper||!factory_argument(rhs,f,helper->owner,HeadOf(f)->parameters[1]->name,names[i]))return false;
+                const auto* qualified=expected_id(static_cast<const CallExpr&>(*rhs).callee);
+                if(!element_namespace(block,qualified,f->owner,1))return false;
+                continue;
+            }
+            if(imported||role==InertRole::UnionExchange||(replace&&!i)) {
                 if(!rhs||rhs->kind!=ExprKind::Call||rhs->facts)return false;
                 const auto& call=static_cast<const CallExpr&>(*rhs);
-                const auto* move=exchange_move(call.callee,f->owner,block);
+                const auto* move=imported||replace?imported_move(call.callee,f->owner,block):
+                    exchange_move(call.callee,f->owner,block);
                 if(!move||(helper&&move!=helper)||call.arguments.size!=1)return false;
                 helper=move;rhs=call.arguments[0];
             }
             if(!rhs||rhs->kind!=ExprKind::Id||rhs->facts||!unqualified_id(rhs,names[i]))return false;
         }
-        return true;
+        return !imported||(helper&&predicate&&move_exchange_constraints(predicate,p->name,helper->owner));
     }
     bool exchange_signature(const FunctionDecl& d,const FunctionEntity* f,const TemplateParameterEntity* p,
                             const ConstraintPredicate* predicate) {
@@ -210,7 +224,9 @@
             actual=actual->next;prototype=prototype->next;
         }
         bool moving=false;
-        if(actual||prototype||!exchange_constraints(predicate,p->name,moving)||!exchange_body(d,f,p,moving))return false;
-        const auto role=moving?InertRole::UnionExchange:InertRole::EnumExchange;
+        if(actual||prototype)return false;
+        const auto role=exchange_constraints(predicate,p->name,moving)?
+            (moving?InertRole::UnionExchange:InertRole::EnumExchange):InertRole::MoveExchange;
+        if(!exchange_body(d,f,p,role,predicate))return false;
         return inert_functions_.emplace(f,InertPattern{role,nullptr}).second;
     }

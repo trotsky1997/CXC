@@ -14,7 +14,7 @@
            f->definition_location!=d.location+1||!f->inline_member||!f->is_inline||f->deleted||
            f->used||f->definition_demanded||f->demand_node||
            f->demands||f->last_demand||f->constraint_predicate||
-           f->noexcept_pending||graph_.throw_specification(f)||
+           graph_.throw_specification(f)||
            f->internal_linkage||f->c_linkage||f->builtin!=BuiltinFunction::None||!explicit_abi_supported(f)||
            f->owner!=owner||!f->name||b->name!=f->name||b->kind!=BindingKind::Function||
            b->declared_in!=owner||b->introduced_by_using||b->hidden||b->invisible||!same_type(b->type,f->type))return false;
@@ -23,13 +23,24 @@
         if(!h||h->count!=t.parameters->parameters.size||h->trailing_pack!=h->count||!h->parameters||f->templ->trailing_result||
            f->templ->definition_type||!scope||scope->parent!=owner||!f->scope||
            f->scope->kind!=ScopeKind::Function||f->scope->entity!=f||f->scope->parent!=scope)return false;
+        if(h->count==2&&t.parameters->parameters[0]&&
+           t.parameters->parameters[0]->kind==TemplateParameterKind::ConstrainedType) {
+            const auto previous=comparison_;
+            if(comparison_function(t,d,f,h))return true;
+            comparison_=previous;
+            return false;
+        }
         const bool iterator=!f->exception_spec&&!f->nothrow;
-        if(iterator) {
+        const bool replace=f->noexcept_pending;
+        if(replace) {
+            if(h->count!=2||!f->exception_spec||f->nothrow||f->default_arguments||!h->parameters[0])return false;
+        }else if(iterator) {
             if(iterator_traits_.empty()&&element_aliases_.empty())return false;
         }else if(h->count!=1||!f->exception_spec||!f->nothrow||f->default_arguments)return false;
         for(uint32_t i=0;i<h->count;++i)
             if(!selector_type_head(t.parameters->parameters[i],h->parameters[i],scope,i,false,
-                   h->defaults?h->defaults[i]:nullptr,h->default_values?h->default_values[i]:nullptr)||
+                   h->defaults?h->defaults[i]:nullptr,h->default_values?h->default_values[i]:nullptr,
+                   replace&&i?h->parameters[0]->name:nullptr)||
                h->parameters[i]->owner!=scope)return false;
         const auto* entry=graph_.names.find(owner,f->name);
         bool found=false;
@@ -42,6 +53,11 @@
         if(!found)return false;
         const ConstraintPredicate* predicate=nullptr;
         if(!NativeStrictTemplateAudit::constraint(analyzer_,f,predicate))return false;
+        if(replace) {
+            if(f->is_operator||predicate||!direct_exchange(d,f,h))return false;
+            ++out_.lookup_identity_checks;
+            return true;
+        }
         if(!iterator&&!predicate&&!integral_aliases_.empty()&&integral_signature(d,f,h->parameters[0])) {
             ++out_.lookup_identity_checks;
             return true;
@@ -54,7 +70,11 @@
             }else if(iterator_traits_.empty()||!iterator_algorithm(d,f,h))return false;
         }else if(predicate) {
             if(!exchange_signature(d,f,h->parameters[0],predicate))return false;
-        } else if(!cast_signature(d,f,h->parameters[0]))return false;
+        }else if(f->type->param_count==2) {
+            if(!direct_exchange(d,f,h))return false;
+        }else if(f->type->element&&f->type->element->kind==TypeKind::LValueReference) {
+            if(!const_view(d,f,h->parameters[0]))return false;
+        }else if(!cast_signature(d,f,h->parameters[0]))return false;
         ++out_.lookup_identity_checks;
         return true;
     }
@@ -67,6 +87,15 @@
             inert_functions_.contains(f->primary)||inert_functions_.contains(PatternOf(f))));
     }
     bool audit_inert_functions() {
+        if(!pending_const_views_.empty()) {
+            unknown(UINT32_MAX,"missing matching deleted rvalue overload for const view");return false;
+        }
+        if(sequence_.phase!=Sequence::Initial&&sequence_.phase!=Sequence::Complete) {
+            unknown(UINT32_MAX,"incomplete declaration-only bounded integer sequence");return false;
+        }
+        if(comparison_.next!=Comparison::Less&&comparison_.next!=Comparison::Done) {
+            unknown(UINT32_MAX,"incomplete declaration-only integer comparison");return false;
+        }
         if(!complete_tags()) {
             unknown(UINT32_MAX,"incomplete or demanded dispatch tag declaration");return false;
         }
@@ -76,7 +105,7 @@
         if(!audit_numeric_traits()) {
             unknown(UINT32_MAX,"missing numeric trait definition or storage demand");return false;
         }
-        if(!range_.active()&&dispatch_tags_.empty()&&element_steps_.empty()&&numeric_primaries_.empty()&&inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&
+        if(sequence_.phase==Sequence::Initial&&!range_.active()&&dispatch_tags_.empty()&&element_steps_.empty()&&numeric_primaries_.empty()&&inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&
            iterator_traits_.empty()&&integral_guards_.empty()&&!has_shape_declarations())return true;
         if(!audit_pair_patterns()||!audit_integer_maps()||!audit_invocations())return false;
         for(const auto& [primary,projection]:enum_selectors_) {
@@ -92,9 +121,12 @@
                 unknown(primary->templ->definition->location,"missing checked pointer specialization of iterator traits");return false;
             }
         }
-        if(!inert_class_templates_.empty()||!iterator_traits_.empty()||has_shape_declarations())
+        if(sequence_.list||!inert_class_templates_.empty()||!iterator_traits_.empty()||has_shape_declarations())
         for(const auto* cls:analyzer_.explicit_class_instantiations()) {
             if(!step(UINT32_MAX))return false;
+            if(sequence_.list&&cls&&(sequence_primary(cls)||(cls->templ&&sequence_primary(cls->templ->pattern)))) {
+                unknown(UINT32_MAX,"explicit instantiation of declaration-only bounded integer sequence");return false;
+            }
             if(cls&&(shape_primary(cls)||(cls->templ&&shape_primary(cls->templ->pattern)))) {
                 unknown(UINT32_MAX,"explicit instantiation of a declaration-only shape predicate");return false;
             }
@@ -116,7 +148,15 @@
         }
         for(const auto& [f,pattern]:inert_functions_) {
             if(!step(f->definition_location-1))return false;
-            if(pattern.role==InertRole::Factory) {
+            if(pattern.role==InertRole::Comparison) {
+                if(comparison_.next!=Comparison::Done||definitions_.contains(f)||template_patterns_.contains(f)) {
+                    unknown(UINT32_MAX,"invalid declaration-only integer comparison identity");return false;
+                }
+            }else if(pattern.view()) {
+                if(definitions_.contains(f)||template_patterns_.contains(f)) {
+                    unknown(UINT32_MAX,"invalid declaration-only const view identity");return false;
+                }
+            }else if(pattern.role==InertRole::Factory) {
                 if(!inert_class_templates_.contains(pattern.transform)||!element_steps_.contains(pattern.projection)||
                    !element_steps_.at(pattern.projection).alternate||definitions_.contains(f)||template_patterns_.contains(f)) {
                     unknown(f->definition_location-1,"invalid declaration-only factory identity");return false;
@@ -157,19 +197,22 @@
         const VariableEntity* probe=nullptr;
         const ClassEntity* instance=nullptr;
         bool valid_tag=true,valid_elements=true,valid_traits=true,valid_guard=true,valid_shape=true;
-        bool valid_range=true;
+        bool valid_range=true,valid_sequence=true;
         const auto check_traits=[&](const SpecializationKey& key,const Entity* entity) {
+            valid_sequence=!sequence_.list||sequence_instance(key,entity);
             valid_range=!range_.active()||range_.specialization(key,entity);
             valid_tag=tag_instance(key,entity);
             valid_elements=element_instance(key,entity);
             valid_traits=iterator_traits_.empty()||iterator_traits_instance(key,entity);
             valid_guard=integral_guards_.empty()||integral_guard_instance(key,entity);
             valid_shape=!has_shape_declarations()||shape_instance(key,entity);
-            return valid_range&&valid_tag&&valid_elements&&valid_traits&&valid_guard&&valid_shape&&numeric_instance(key,entity);
+            return valid_sequence&&valid_range&&valid_tag&&valid_elements&&valid_traits&&valid_guard&&valid_shape&&
+                (numeric_instance(key,entity)||comparison_limits(key,entity));
         };
         if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,default_probes_,inert_class_templates_,record_formations_,
                                                      budget_,selected,probe,instance,check_traits)) {
-            if(!valid_tag)unknown(UINT32_MAX,"specialization of declaration-only dispatch tag");
+            if(!valid_sequence)unknown(UINT32_MAX,"specialization of declaration-only bounded integer sequence");
+            else if(!valid_tag)unknown(UINT32_MAX,"specialization of declaration-only dispatch tag");
             else if(!valid_elements)unknown(UINT32_MAX,"specialization outside declaration-only element transformation");
             else if(!valid_range)unknown(UINT32_MAX,"specialization outside checked iterator range declarations");
             else if(!valid_traits)unknown(UINT32_MAX,"specialization outside type-only iterator traits");
@@ -177,6 +220,10 @@
             else if(!valid_shape)unknown(UINT32_MAX,"specialization outside dependent type predicate forwarding");
             else if(instance)unknown(instance->templ->definition->location,"specialization of a declaration-only class template");
             else if(probe)unknown(probe->templ->location,"specialization of a declaration-only default probe or observer");
+            else if(selected&&inert_functions_.at(selected).role==InertRole::Comparison)
+                unknown(UINT32_MAX,"specialization of a declaration-only integer comparison");
+            else if(selected&&inert_functions_.at(selected).view())
+                unknown(UINT32_MAX,"specialization of a declaration-only const view");
             else if(selected)unknown(selected->definition_location-1,inert_functions_.at(selected).role==InertRole::Factory?
                 "specialization of a declaration-only factory":inert_functions_.at(selected).integral()?
                 "specialization of a declaration-only integral projection":inert_functions_.at(selected).iterator()?
@@ -185,6 +232,12 @@
                 "specialization of a declaration-only reference cast template");
             else unknown(UINT32_MAX,"cannot complete bounded template specialization audit");
             return false;
+        }
+        if(comparison_.next==Comparison::Done&&comparison_.seen!=2047) {
+            unknown(UINT32_MAX,"missing dependent integer comparison formation");return false;
+        }
+        if(!sequence_.expected.empty()) {
+            unknown(UINT32_MAX,"missing dependent bounded integer sequence formation");return false;
         }
         return true;
     }

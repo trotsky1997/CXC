@@ -260,8 +260,8 @@
     }
 // A factory may write a functional cast to the checked record using
 // two actual projections. Its body has no instantiation or object code.
-    bool element_namespace(const Scope* lexical,const Name* n,const Scope* target,uint32_t count) {
-        if(!n||n->global||n->typename_keyword||n->dependent_qualifier||n->components.size!=count+1)return false;
+    bool element_namespace(const Scope* lexical,const Name* n,const Scope* target,uint32_t count,uint32_t tail=1) {
+        if(!n||n->global||n->typename_keyword||n->dependent_qualifier!=(tail==2)||n->components.size!=count+tail)return false;
         const auto* owner=target;
         for(unsigned i=count;i-->0;) {
             const auto& id=n->components[i];

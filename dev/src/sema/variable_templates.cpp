@@ -114,7 +114,12 @@ VariableEntity* Analyzer::variable_specialization(
 	{
 		if ((*found)->type == nullptr && !declared)
 			error(location, "an auto variable template's specialization named in its own initializer");
-		return static_cast<VariableEntity*>(*found);
+		auto* cached = static_cast<VariableEntity*>(*found);
+		// A dependent variable template-id can use the same canonical key
+		// in more than one unrelated declaration. Account for those hits.
+		if (cached->templ && cached->templ->specialization_repeats < 3)
+			++cached->templ->specialization_repeats;
+		return cached;
 	}
 	bool known = !declared;
 	for (const Type* argument : arguments)

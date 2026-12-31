@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sema/native_strict_scope.h"
 #include "sema/native_strict_range_declarations.h"
+#include "sema/native_strict_list_declarations.h"
 #include "sema/native_strict_grouped_expected_declarations.h"
 #include "sema/native_strict_grouped_expected_runtime.h"
 #include "sema/native_expected_source_observer.h"
@@ -29,6 +30,9 @@ namespace sema {
 // contexts. Inspect Analyzer::specialize's actual cache once, charging
 // its entire capacity to the same per-unit Strict work budget.
 struct NativeStrictTemplateAudit {
+    static bool descriptor(const Analyzer& a,const ClassEntity* c) {
+        return a.is_initializer_list_template(c);
+    }
     static bool trivial_record(Analyzer& a,const Type* t) {
         return a.standard_layout(t)&&a.trivially_copyable(t);
     }
@@ -65,7 +69,17 @@ struct NativeStrictTemplateAudit {
         const auto* b=a.alias_specializations_.find(SpecializationKey{alias,&key,1});
         return b&&*b?(*b)->type:nullptr;
     }
-    enum class Role { RemoveReference,Forward,EnumExchange,UnionExchange,Advance,Next,Previous,Distance,IntegralProjection,Factory };
+    // Read back the exact delayed exception specification without ever
+    // instantiating it or treating it as evidence of runtime nothrow.
+    static bool pending_exception(const Analyzer& a,const FunctionEntity* f,const syntax::Expr* operand) {
+        const auto i=a.noexcept_index_.find(f);
+        if(i>=a.noexcepts_.size())return false;
+        const auto& spec=a.noexcepts_[i];
+        return spec.function==f&&spec.operand==operand&&spec.parameters==f->parameters&&
+            spec.scope==f->template_parameters&&!spec.unit&&!spec.in_class_instantiation;
+    }
+    enum class Role { RemoveReference,Forward,EnumExchange,UnionExchange,Advance,Next,Previous,Distance,IntegralProjection,Factory,
+                      ConstView,DeletedView,ReplaceExchange,PointerExchange,MoveExchange,Comparison };
     struct Pattern {
         Role role;
         const ClassEntity* transform;
@@ -74,7 +88,11 @@ struct NativeStrictTemplateAudit {
             return role==Role::Advance||role==Role::Next||role==Role::Previous||role==Role::Distance;
         }
         bool integral() const {return role==Role::IntegralProjection;}
-        bool exchange() const {return role==Role::EnumExchange||role==Role::UnionExchange;}
+        bool exchange() const {
+            return role==Role::EnumExchange||role==Role::UnionExchange||role==Role::MoveExchange||
+                role==Role::ReplaceExchange||role==Role::PointerExchange;
+        }
+        bool view() const {return role==Role::ConstView||role==Role::DeletedView;}
     };
     using Patterns=std::unordered_map<const FunctionEntity*,Pattern>;
     // Both the variable and its unevaluated observer are declaration-only.
@@ -110,12 +128,14 @@ struct NativeStrictTemplateAudit {
         const bool complete=cache.visit_bounded(slots,[&](const SpecializationKey& key,Entity* const& entity) {
             if(!key.primary||!entity)return false;
             if(!check_class(key,entity))return false;
-            // These uninstantiated template-ids belong solely to checked
-            // member declarations and a non-callable deduction guide.
+            // Reconcile every dependent formation of checked descriptor
+            // and pair declarations, including shared canonical arguments.
             if(!formations.empty()&&entity->kind==EntityKind::Class&&
                formations.contains(static_cast<const ClassEntity*>(entity))) {
                 const auto* facts=static_cast<const ClassEntity*>(entity)->templ;
-                if(!facts||facts->pattern!=key.primary||key.count!=2||key.arguments!=facts->arguments)return false;
+                if(!facts||facts->pattern!=key.primary||key.count!=facts->argument_count||
+                   (key.count!=2&&(key.count!=1||!descriptor(analyzer,facts->pattern)))||
+                   key.arguments!=facts->arguments)return false;
                 // An unrelated template-id can hit exactly this key. The
                 // converters share one key; the guide forms its own once.
                 if(facts->dependent_repeats==formations.at(static_cast<const ClassEntity*>(entity)))return true;
@@ -313,6 +333,9 @@ class Check {
     using RangeDeclarations=strict_range::Declarations<Check,NativeStrictTemplateAudit>;
     friend RangeDeclarations;
     RangeDeclarations range_{*this};
+    using ListDeclarations=strict_range::ListDeclarations<Check,NativeStrictTemplateAudit>;
+    friend ListDeclarations;
+    ListDeclarations lists_{*this};
     NativeStrictScopeResult out_;
     const SemanticGraph& graph_;
     const unsigned edition_;
@@ -530,6 +553,7 @@ class Check {
     NativeStrictTemplateAudit::Classes inert_class_templates_;
     NativeStrictTemplateAudit::Formations record_formations_;
 #include "sema/native_strict_reference_cast.inc"
+#include "sema/native_strict_utility_exchange.inc"
 #include "sema/native_strict_exchange.inc"
 #include "sema/native_strict_default_probe.inc"
 #include "sema/native_strict_integral_guard.inc"
@@ -537,6 +561,8 @@ class Check {
 #include "sema/native_strict_numeric_traits.inc"
 #include "sema/native_strict_record_elements.inc"
 #include "sema/native_strict_dispatch_tag.inc"
+#include "sema/native_strict_sequence.inc"
+#include "sema/native_strict_integer_comparison.inc"
 #include "sema/native_strict_inert_function.inc"
 #include "sema/native_strict_record_comparison.inc"
 #include "sema/native_strict_template_record.inc"
@@ -3265,6 +3291,7 @@ class Check {
                     !expected_provider_unexpected_template(td,item.lexical)&&
                     !expected_provider_primary_template(td,item.lexical)&&
                     !expected_provider_void_forward_template(td,item.lexical)&&
+                    !sequence_declaration(td,item.lexical)&&
                     !tag_template(td,item.lexical)&&
                     !element_declaration(td,item.lexical)&&
                     !numeric_template(td,item.lexical)&&
@@ -3272,7 +3299,9 @@ class Check {
                     !unsigned_mapping(td,item.lexical)&&
                     !inert_shape_predicate(td,item.lexical)&&
                     !integral_guard_declaration(td,item.lexical)&&
+                    !deleted_view(td,item.lexical)&&
                     !inert_function_template(td,item.lexical)&&
+                    !lists_.declaration(td,item.lexical)&&
                     !range_.declaration(td,item.lexical)&&
                     !inert_template_record(td,item.lexical)&&
                     !record_guide(td,item.lexical)&&

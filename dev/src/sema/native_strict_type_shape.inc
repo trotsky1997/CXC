@@ -103,7 +103,8 @@
     }
     std::unordered_set<const ClassEntity*> forwarded_shapes_;
     bool shape_instance(const SpecializationKey& key,const Entity* entity) {
-        if(shape_value_demand(key.primary)||shape_value_demand(entity)||
+        if(shape_value_demand(key.primary))return comparison_variable(key,entity);
+        if(shape_value_demand(entity)||
            invocation_demand(key.primary)||invocation_demand(entity))return false;
         const auto* c=entity->kind==EntityKind::Class?static_cast<const ClassEntity*>(entity):nullptr;
         const auto* f=c?c->templ:nullptr;
@@ -117,6 +118,12 @@
            f->definition_state!=FactState::NotStarted||c->complete||c->scope||c->layout!=FactState::NotStarted||
            c->owner!=primary->owner||c->name!=primary->name||!checked_type(c->type)||ClassOf(c->type)!=c||
            !key.arguments||f->argument_count!=primary->templ->head->count||!f->arguments)return false;
+        if(c==comparison_.conversion&&comparison_.next==Comparison::Done) {
+            if((comparison_.seen&1024)||key.count!=1||key.arguments[0]!=comparison_.second||
+               key.arguments[0]!=f->arguments[0])return false;
+            comparison_.seen|=1024;
+            return true;
+        }
         if(shape_delegates_.contains(c)) {
             // The semantic cache also retains the key written without an
             // empty trailing pack. Check every supplied argument in either key.

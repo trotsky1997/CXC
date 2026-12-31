@@ -2,9 +2,9 @@
 // Inert class templates use the analyzer's actual primary. Do not request
 // a layout, constraint result, specialization or implicit special member.
     const ClassEntity* inert_record_primary(const TemplateDecl& t,const Scope* owner,const ClassSpecifier* w,
-                                            uint32_t count,bool allow_partials=false) {
+                                            uint32_t count,bool allow_partials=false,TokenKind key=TokenKind::KW_STRUCT) {
         if(!owner||owner->kind!=ScopeKind::Namespace||!t.parameters||t.parameters->parameters.size!=count||
-           t.kind!=DeclKind::Template||!w||w->key!=TokenKind::KW_STRUCT||w->final||w->has_base_clause||
+           t.kind!=DeclKind::Template||!w||w->key!=key||w->final||w->has_base_clause||
            !w->bases.empty()||w->attributes||w->pack||w->storage||!plain_name(w->name)||w->name->qualified())return nullptr;
         const auto* entry=graph_.names.find(owner,w->name->last().identifier);
         const auto* tag=entry?entry->tag:nullptr;

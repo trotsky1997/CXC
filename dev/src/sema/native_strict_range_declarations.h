@@ -58,7 +58,7 @@ class Declarations {
         }
     };
     std::unordered_map<const FunctionEntity*,Shape> primaries_;
-    std::unordered_set<const ClassEntity*> predicates_;
+    std::unordered_map<const ClassEntity*,TokenKind> predicates_;
     bool enabled(const Scope* owner) const {
         return owner&&owner->kind==ScopeKind::Namespace&&!owner->directives&&!s.summaries_&&
             !s.unexpected_enrolled_&&!s.expected_provider_witness_&&!s.allocation_role_&&!s.analyzer_.c_source();
@@ -305,7 +305,7 @@ public:
         const auto* cmp=value&&value->kind==ExprKind::Binary?static_cast<const BinaryExpr*>(value):nullptr;
         if(!cmp||(cmp->op!=TokenKind::OP_LT&&cmp->op!=TokenKind::OP_EQ)||
            !s.iterator_id(cmp->left,frame.slots[0].name)||!s.iterator_id(cmp->right,frame.slots[1].name)||
-           !predicates_.insert(c).second||!s.type_only_patterns_.insert(c).second||
+           !predicates_.emplace(c,cmp->op).second||!s.type_only_patterns_.insert(c).second||
            !primaries_.emplace(frame.fn,frame.result).second)return false;
         ++s.out_.lookup_identity_checks;
         return true;
@@ -316,7 +316,8 @@ public:
         const auto& d=static_cast<const FunctionDecl&>(*t.declaration);
         auto f=make_frame(s.function(d.declared));
         if(!ready(f,t,d,owner,false))return false;
-        if(!check_body(f,d.body.body))return false;
+        if(!search(f,d.body.body)&&!check_body(f,d.body.body))return false;
+        if(nonempty(f,d.body.body->items))nonempty_.insert(f.fn);
         if(f.pair) {
             // Formations count repeats of the same canonical arguments.
             // A saturated counter can never authorize an extra use.
@@ -861,7 +862,199 @@ private:
         if(!ascending&&!(bound(cmp->left,y,t,true)&&bound(cmp->right,x,t,true)))return false;
         return value==((ascending?a<b:b<a)?b:a);
     }
+private:
+    // A cursor return alone says nothing about whether dereferencing it is
+    // valid. Witness the first candidate and every update before admitting
+    // a descriptor reduction. These sets describe primaries only.
+    using Witnesses=std::unordered_set<const FunctionEntity*>;
+    Witnesses nonempty_,searches_,reductions_;
+    static const Expr* unary(const Expr* e,TokenKind op) {
+        if(!e||e->kind!=ExprKind::Unary||e->facts)return nullptr;
+        const auto& u=static_cast<const UnaryExpr&>(*e);
+        return u.op==op&&!u.alternative?u.operand:nullptr;
+    }
+    static const CallExpr* invoke(const Expr* e,unsigned n) {
+        return e&&e->kind==ExprKind::Call&&!e->facts&&static_cast<const CallExpr*>(e)->arguments.size==n?
+            static_cast<const CallExpr*>(e):nullptr;
+    }
+    bool compare_ids(const Expr* e,TokenKind op,const Identifier* x,const Identifier* y,bool advance=false) {
+        const auto* cmp=s.iterator_binary(e,op);
+        return cmp&&s.iterator_id(advance?unary(cmp->left,TokenKind::OP_INC):cmp->left,x)&&
+            s.iterator_id(cmp->right,y);
+    }
+    bool range_test(const Expr* e,const Identifier* pred,const Identifier* x,const Identifier* y) {
+        const auto* c=invoke(e,2);
+        return c&&s.iterator_id(c->callee,pred)&&
+            s.iterator_id(unary(c->arguments[0],TokenKind::OP_STAR),x)&&
+            s.iterator_id(unary(c->arguments[1],TokenKind::OP_STAR),y);
+    }
+    bool witnessed(const FunctionEntity* from,const CallExpr* c,const Witnesses& set,bool same) {
+        const auto* n=direct(c->callee);
+        if(!n||!n->qualified()||(same&&from->name!=n->last().identifier))return false;
+        const auto* owner=qualified(make_frame(from),n,1);
+        if(!owner||owner!=from->owner)return false;
+        const auto* e=s.graph_.names.find(owner,n->last().identifier);
+        bool found=false;
+        for(auto* node=e?e->functions:nullptr;node;node=node->next) {
+            if(!s.step(c->location))return false;
+            const auto* b=node->binding;
+            const auto* t=s.function(b);
+            if(!t||t->name!=n->last().identifier||!t->definition_location||!t->type||
+               t->type->kind!=TypeKind::Function||t->type->variadic||t->default_arguments||
+               b->invisible||b->hidden)return false;
+            // Source locations can be in different files. Definition
+            // order and visibility use the binding's declaration ordinal.
+            if(!b->ordinal||!from->definition_ordinal||!t->definition_ordinal)return false;
+            if(b->ordinal>from->definition_ordinal||t->type->param_count!=c->arguments.size)continue;
+            if(t->definition_ordinal>from->definition_ordinal)return false;
+            // An imported scalar overload taking two const references
+            // cannot deduce the same type for a list and a predicate.
+            if(!set.contains(t)) {
+                auto it=primaries_.find(t);
+                if(&set!=&reductions_||it==primaries_.end()||it->second.kind!=Constant||
+                   !s.same_type(t->type->params[0],t->type->params[1]))return false;
+                continue;
+            }
+            if(found||!primaries_.contains(t))return false;
+            found=true;
+        }
+        return found;
+    }
+    bool known_predicate(const FunctionEntity* from,const Expr* e,TokenKind operation) {
+        if(!e||e->kind!=ExprKind::FunctionalCast||e->facts)return false;
+        const auto& cast=static_cast<const FunctionalCastExpr&>(*e);
+        if(cast.compound_type||cast.compound_storage||cast.aggregate||!cast.arguments.empty()||
+           !empty_list(cast.braced)||cast.type.size!=1||cast.type[0].kind!=DeclSpecKind::Name)return false;
+        const auto* n=cast.type[0].name;
+        if(!Source::plain_name(n)||!n->qualified()||n->typename_keyword)return false;
+        const auto* owner=qualified(make_frame(from),n,1);
+        if(!owner)return false;
+        const auto* entry=s.graph_.names.find(owner,n->last().identifier);
+        const auto* tag=entry&&entry->type==entry->tag&&!entry->value?entry->tag:nullptr;
+        if(!tag||tag->introduced_by_using||tag->declared_in!=owner||!tag->entity||
+           tag->entity->kind!=EntityKind::Class)return false;
+        const auto it=predicates_.find(static_cast<const ClassEntity*>(tag->entity));
+        return it!=predicates_.end()&&it->second==operation;
+    }
+    bool nonempty(const Frame& f,const CompoundItems& items) {
+        if(f.count!=3||f.head->count!=2||!exact(f.result,{Cursor})||f.slots.size()!=3||
+           !exact(f.slots[0].type,{Cursor})||!exact(f.slots[1].type,{Cursor})||
+           !exact(f.slots[2].type,{Cursor,1}))return false;
+        const auto* a=f.slots[0].name;const auto* z=f.slots[1].name;const auto* cmp=f.slots[2].name;
+        // The whole body has passed check_body, including local variable
+        // storage and the capture and parameter rules of reverse_predicate.
+        if(items.size!=2&&items.size!=4)return false;
+        const auto* local=static_cast<const SimpleDecl*>(s.iterator_declaration(items[items.size==2?0:1],DeclKind::Simple));
+        if(!local||local->declarators.size!=1)return false;
+        const auto& var=local->declarators[0];
+        if(!var.declared||!var.initializer||!var.initializer->expression)return false;
+        const auto* name=var.declared->name;
+        const auto* init=var.initializer->expression;
+        if(items.size==2) {
+            const auto* call=invoke(s.inert_return(items[1]),3);
+            if(!call||init->kind!=ExprKind::Lambda||!s.iterator_id(call->arguments[0],a)||
+               !s.iterator_id(call->arguments[1],z)||!s.iterator_id(call->arguments[2],name))return false;
+            const auto& lambda=static_cast<const LambdaExpr&>(*init);
+            if(!lambda.body||lambda.body->items.size!=1)return false;
+            const auto* test=invoke(s.inert_return(lambda.body->items[0]),2);
+            return test&&s.iterator_id(test->callee,cmp)&&witnessed(f.fn,call,nonempty_,false);
+        }
+        const auto* guard=s.inert_branch(items[0]);
+        const auto* loop=items[2]&&items[2]->kind==StmtKind::While?static_cast<const ConditionalLoopStmt*>(items[2]):nullptr;
+        const auto* inner=loop?s.inert_branch(loop->body):nullptr;
+        const auto* set=inner?s.iterator_binary(s.iterator_statement(inner->then_branch),TokenKind::OP_ASS,ExprKind::Assign):nullptr;
+        return guard&&compare_ids(guard->condition.expression,TokenKind::OP_EQ,a,z)&&
+            s.iterator_id(s.inert_return(guard->then_branch),z)&&s.iterator_id(init,a)&&
+            set&&compare_ids(loop->condition.expression,TokenKind::OP_NE,a,z,true)&&
+            range_test(inner->condition.expression,cmp,name,a)&&s.iterator_id(set->left,name)&&
+            s.iterator_id(set->right,a)&&s.iterator_id(s.inert_return(items[3]),name);
+    }
+    const Binding* cursor_copy(const Stmt* stmt,const Frame& f,const Identifier* source) {
+        const auto* d=static_cast<const SimpleDecl*>(s.iterator_declaration(stmt,DeclKind::Simple));
+        if(!d||d->attributes||d->decomposition||d->declarators.size!=1||d->specifiers.size!=1||
+           d->specifiers[0].kind!=DeclSpecKind::Keyword||d->specifiers[0].keyword!=TokenKind::KW_AUTO||
+           d->specifiers[0].operand)return nullptr;
+        const auto& var=d->declarators[0];
+        const auto* b=var.declared;
+        const auto* v=b&&b->entity&&b->entity->kind==EntityKind::Variable?static_cast<const VariableEntity*>(b->entity):nullptr;
+        const auto* init=var.initializer;
+        if(!v||!v->owner||v->owner->kind!=ScopeKind::Block||v->owner->directives||
+           v->member||v->is_extern||v->is_static||v->is_constexpr||v->is_thread_local||v->alignment_request||
+           v->constructor||v->c_scope_cleanup||v->structured_binding||b->name!=v->name||f.find(b->name)||
+           b->kind!=BindingKind::Variable||b->declared_in!=v->owner||!b->dependent||b->type!=v->type||
+           !s.iterator_name(var.declarator,false)||var.declarator->name->last().identifier!=b->name||
+           !init||init->kind!=InitializerKind::Assign||!init->arguments.empty()||init->explicit_c_extension||
+           init->array_copy||init->array_element||!s.iterator_id(init->expression,source))return nullptr;
+        return b;
+    }
+    static const CompoundStmt* loop_body(const ForStmt* loop,unsigned length) {
+        if(!loop||loop->init_declaration||loop->init_expression||!loop->body||
+           loop->body->kind!=StmtKind::Compound)return nullptr;
+        const auto* body=static_cast<const CompoundStmt*>(loop->body);
+        return !body->selection_init&&body->items.size==length?body:nullptr;
+    }
+    static const ForStmt* loop_at(const Stmt* stmt) {
+        return stmt&&stmt->kind==StmtKind::For?static_cast<const ForStmt*>(stmt):nullptr;
+    }
+    // The nested loop has no condition. Prove that both copies are tested
+    // before each dereference and advanced on the sole back edge. A failed
+    // predicate retries at the next starting position, never after it.
+    bool search(const Frame& f,const CompoundStmt* root) {
+        if((f.count!=5&&f.count!=4)||f.head->count!=f.count-2||f.slots.size()!=f.count||
+           !exact(f.result,{Cursor})||root->selection_init||f.default_compare)return false;
+        for(unsigned i=0;i<f.count;++i)if(!exact(f.slots[i].type,{Cursor,i/2}))return false;
+        const auto& items=root->items;
+        if(f.count==4) {
+            const auto* c=items.size==1?invoke(s.inert_return(items[0]),5):nullptr;
+            if(!c||!witnessed(f.fn,c,searches_,true)||
+               !known_predicate(f.fn,c->arguments[4],TokenKind::OP_EQ))return false;
+            for(unsigned i=0;i<4;++i)if(!s.iterator_id(c->arguments[i],f.slots[i].name))return false;
+            return true;
+        }
+        if(items.size!=3)return false;
+        const auto* a=f.slots[0].name;const auto* z=f.slots[1].name;
+        const auto* p=f.slots[2].name;const auto* q=f.slots[3].name;
+        const auto* guard=s.inert_branch(items[0]);
+        const auto* outer=loop_at(items[1]);
+        const auto* trial=loop_body(outer,3);
+        if(!guard||!compare_ids(guard->condition.expression,TokenKind::OP_EQ,p,q)||
+           !s.iterator_id(s.inert_return(guard->then_branch),a)||!s.iterator_id(s.inert_return(items[2]),z)||
+           !trial||!outer->condition||outer->condition->declaration||
+           !compare_ids(outer->condition->expression,TokenKind::OP_NE,a,z)||
+           !s.iterator_id(unary(outer->iteration,TokenKind::OP_INC),a))return false;
+        const auto* pos=cursor_copy(trial->items[0],f,a);
+        const auto* pattern=cursor_copy(trial->items[1],f,p);
+        const auto* inner=loop_at(trial->items[2]);
+        const auto* body=loop_body(inner,4);
+        if(!pos||!pattern||pos->name==pattern->name||pos->declared_in!=pattern->declared_in||
+           pos->next!=pattern||pattern->next||!body||inner->condition||inner->iteration)return false;
+        const auto* exhausted=s.inert_branch(body->items[0]);
+        const auto* unequal=s.inert_branch(body->items[1]);
+        const auto* done=s.inert_branch(body->items[2]);
+        const auto* leave=unequal&&unequal->then_branch->kind==StmtKind::Break?
+            static_cast<const JumpStmt*>(unequal->then_branch):nullptr;
+        if(!exhausted||!leave||leave->label||leave->target||!done||
+           !compare_ids(exhausted->condition.expression,TokenKind::OP_EQ,pos->name,z)||
+           !s.iterator_id(s.inert_return(exhausted->then_branch),z)||
+           !range_test(unary(unequal->condition.expression,TokenKind::OP_LNOT),f.slots[4].name,pos->name,pattern->name)||
+           !compare_ids(done->condition.expression,TokenKind::OP_EQ,pattern->name,q,true)||
+           !s.iterator_id(s.inert_return(done->then_branch),a)||!s.iterator_increment(body->items[3],pos->name,true))
+            return false;
+        return searches_.insert(f.fn).second;
+    }
 public:
+    bool register_view(const FunctionEntity* f) {
+        // No result shape is available to the range dispatcher. These
+        // declarations are audited, never treated as range call targets.
+        return primaries_.emplace(f,Shape{}).second;
+    }
+    bool extremum(const FunctionEntity* f,const CallExpr* call) {
+        return call&&call->arguments.size==3&&witnessed(f,call,nonempty_,false)&&reductions_.insert(f).second;
+    }
+    bool default_extremum(const FunctionEntity* f,const CallExpr* call) {
+        return call&&call->arguments.size==2&&witnessed(f,call,reductions_,true)&&
+            known_predicate(f,call->arguments[1],TokenKind::OP_LT);
+    }
     bool active() const {return !primaries_.empty();}
     bool selected(const Entity* e) const {
         if(!e||e->kind!=EntityKind::Function)return false;

@@ -278,7 +278,9 @@ struct VariableTemplateFacts
 	bool demanded;
 	// An explicit instantiation definition names it (14.7.2p1, p8): its
 	// unit defines it, used or not.
-	bool explicit_definition;
+	bool explicit_definition : 1;
+	// Saturate repeated specialization keys without retaining a use list.
+	uint8_t specialization_repeats : 2;
 	// A variable template declared with auto whose initializer is
 	// dependent: the decl-specifiers' cv and (`auto_type`) the declared
 	// type holding auto, from which each specialization deduces its type
