@@ -201,7 +201,7 @@
             scope=static_cast<const NamespaceEntity*>(b->entity)->scope;
             if(!scope)return false;
         }
-        if(!element_namespace(frame.fn->scope,n,scope,3))return false;
+        if(!element_namespace(frame.fn->scope,n,scope,3,1,frame.fn->definition_ordinal))return false;
         const auto* slot=graph_.names.find(scope,n->last().identifier);
         const auto* fn=slot?function(slot->value):nullptr;
         if(!fn||fn->c_linkage||fn->nothrow||fn->owner!=scope||!unused_terminators_.contains(fn)||

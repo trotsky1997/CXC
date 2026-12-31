@@ -214,7 +214,7 @@
            id->facts->category!=ValueCategory::LValue||id->facts->conversion||!same_type(id->facts->type,callee->type))
             return false;
         const auto* n=static_cast<const IdExpr*>(id)->name;
-        if(!plain_name(n)||!element_namespace(f->scope,n,f->owner,1)||f->owner!=callee->owner||
+        if(!plain_name(n)||!element_namespace(f->scope,n,f->owner,1,1,f->definition_ordinal)||f->owner!=callee->owner||
            n->last().identifier!=callee->name)return false;
         if(!wrapper)return search_id(call.arguments[0],key,T::Read,T::Read,true)&&
             search_read(call.arguments[1],text,T::Int,true);
@@ -265,7 +265,7 @@
            f->primary||f->contracts||f->constraint_predicate||f->default_arguments||f->defaulted||
            f->denotes||f->always_inline||f->gnu_inline||f->naked||f->noreturn||f->unavailable||f->overloadable||
            f->definition_location!=d.location+1||!scope||scope!=f->owner||scope->parent!=graph_.global||
-           scope->kind!=ScopeKind::Namespace||!scope->entity||!scope->entity->name||scope->directives||
+           scope->kind!=ScopeKind::Namespace||!scope->entity||!scope->entity->name||!isolated_at(scope,f->definition_ordinal)||
            (searches_.owner&&searches_.owner!=scope)||summaries_||analyzer_.c_source()||unexpected_enrolled_||
            expected_provider_witness_||allocation_role_||!byte_definition(d,f))return false;
         const auto* sig=f->type->canonical;

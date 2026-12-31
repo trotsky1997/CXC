@@ -68,6 +68,20 @@
         const auto* e=graph_.names.find(c->scope,b->name);
         return e&&e->type==b&&!e->tag&&!e->value&&!e->functions?b:nullptr;
     }
+    // Explicit specializations have no dependent template-definition
+    // context. Their first cache binding can come from an earlier alias.
+    // The analyzer declares the injected class name just before resolving
+    // the bases. The character classes have no nested directives or
+    // friends capable of changing the enclosing lookup during their bodies.
+    uint32_t unit_point(const ClassEntity* c) {
+        if(!c||!c->scope||!c->name)return 0;
+        const auto* e=graph_.names.find(c->scope,c->name);
+        const auto* b=e?e->type:nullptr;
+        if(!b||b->kind!=BindingKind::Type||b->name!=c->name||b->declared_in!=c->scope||
+           b->entity!=c||!b->hidden||b->invisible||b->introduced_by_using||b->key!=c->key||
+           !same_type(b->type,c->type)||!b->ordinal||b->ordinal>graph_.bindings)return 0;
+        return b->ordinal;
+    }
     bool unit_policy_char(const ClassSpecifier& w,const ClassEntity* primary) {
         if(w.members.size!=3||!w.members[0]||w.members[0]->kind!=DeclKind::Alias)return false;
         const auto* b=static_cast<const AliasDecl*>(w.members[0])->declared;
@@ -79,12 +93,15 @@
            !c->bases->base||c->bases->base->kind!=EntityKind::Class)return false;
         const auto* base=static_cast<const ClassEntity*>(c->bases->base);
         const auto* name=w.bases[0].name;
-        if(!unit_serviced_.contains(base)||!plain_name(name)||name->last().identifier!=base->name||
-           !element_namespace(c->owner,name,base->owner,2))return false;
+        const auto point=unit_point(c);
+        if(!point||!unit_serviced_.contains(base)||!plain_name(name)||name->last().identifier!=base->name||
+           !element_namespace(c->owner,name,base->owner,2,1,point))return false;
         const auto* state=unit_alias(w.members[0],c);
         const auto* offset=unit_alias(w.members[1],c);
         const auto* pos=unit_alias(w.members[2],c);
-        if(!state||!offset||!pos||scope->bindings!=state||state->next!=offset||offset->next!=pos||pos->next||
+        if(!state||!offset||!pos||state->ordinal<=point||offset->ordinal<=state->ordinal||
+           pos->ordinal<=offset->ordinal||!isolated_at(c->owner,pos->ordinal)||
+           scope->bindings!=state||state->next!=offset||offset->next!=pos||pos->next||
            state->type->kind!=TypeKind::Class||state->type->cv||!inert_opaque_classes_.contains(ClassOf(state->type))||
            !wide_signed(offset->type)||offset->type->cv||pos->type->kind!=TypeKind::Class||pos->type->cv)
             return false;
@@ -322,7 +339,7 @@
     }
     bool unit_template(const TemplateDecl& t,const Scope* owner) {
         if(summaries_||grouped_observation_||allocation_role_||analyzer_.c_source()||unexpected_enrolled_||expected_provider_witness_||
-           !owner||owner->kind!=ScopeKind::Namespace||owner==graph_.global||owner->directives||
+           !owner||owner->kind!=ScopeKind::Namespace||owner==graph_.global||
            !t.parameters||t.kind!=DeclKind::Template||TemplateConstraint(t)||
            !t.declaration||t.declaration->kind!=DeclKind::Class||
            (!t.parameters->parameters.empty()&&(!units_.policy||units_.family)))return false;
@@ -343,7 +360,7 @@
         if(!t.parameters->parameters.empty()) {
             if(!invoke_component(n->last(),0)||w->has_base_clause||
                !w->bases.empty()||w->members.size!=6||!unit_empty(c)||c->bases||c->base_count||
-               f->definition!=w||c->scope->parent!=f->definition_parameters||
+               f->definition!=w||!isolated_at(owner,f->definition_ordinal)||c->scope->parent!=f->definition_parameters||
                !probe_head(t,f->head,f->definition_parameters,owner))return false;
             const auto* p=f->head->parameters[0];
             if(!p->name||!p->type||p->type->kind!=TypeKind::TemplateParameter||p->type->entity!=p)return false;
@@ -360,7 +377,7 @@
         }else {
             const auto* base=w->bases[0].name;
             if(!units_.family||units_.policy!=c||!w->members.empty()||
-               !element_namespace(owner,base,units_.family->owner,3)||unit_argument(base->last())!=slot||
+               !base||base->components.size!=4||unit_argument(base->last())!=slot||
                !invoke_tag(units_.family,units_.family->owner,base->last()))return false;
         }
         units_.roles[slot].written=w;
@@ -400,6 +417,13 @@
             if(r.derived||!f->explicit_specialization||f->specialization_location!=forwards_.policy_point(c,r.written->name->last().location)||
                (!slot?c!=units_.narrow:c->scope->bindings!=nullptr)||c->base_count!=1||!c->bases||
                c->bases->is_virtual||c->bases->access!=Access::Public||c->bases->offset||c->bases->next)return false;
+            // Reconcile the written namespace against this specialization's
+            // own declaration point, including the empty wide classes.
+            if(slot) {
+                const auto point=unit_point(c);
+                const auto* base=r.written->bases[0].name;
+                if(!point||!element_namespace(c->owner,base,units_.family->owner,3,1,point))return false;
+            }
             r.derived=c;
             return true;
         }
