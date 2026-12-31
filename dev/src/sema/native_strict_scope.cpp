@@ -591,6 +591,7 @@ class Check {
 #include "sema/native_strict_numeric_traits.inc"
 #include "sema/native_strict_record_elements.inc"
 #include "sema/native_strict_dispatch_tag.inc"
+#include "sema/native_strict_new_declarations.inc"
 #include "sema/native_strict_sequence.inc"
 #include "sema/native_strict_integer_comparison.inc"
 #include "sema/native_strict_dormant_concepts.inc"
@@ -731,7 +732,7 @@ class Check {
         interfaces_.finish();
         if(!audit_cv_compositions()||!audit_unary_predicates()||!audit_remove_pointer_patterns()||
            !audit_integral_guards()||!audit_inert_functions()||!audit_dormant_searches()||
-           !audit_dormant_text())return;
+           !audit_dormant_text()||!audit_dormant_new())return;
         forwards_.finish();
         if(!forwards_.active()&&!interfaces_.active()&&!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
            inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty()&&
@@ -3270,7 +3271,7 @@ class Check {
             switch(d->kind) {
             case DeclKind::Enum:{
                 const auto& en=static_cast<const EnumDecl&>(*d);
-                if(!inert_int_enum(en,item.lexical))enum_declaration(en);
+                if(!inert_int_enum(en,item.lexical)&&!inert_alignment(en,item.lexical))enum_declaration(en);
                 break;
             }
             case DeclKind::Class:
@@ -3320,7 +3321,7 @@ class Check {
                 }
                 if(byte_bridge(f,entity)||enum_bit_operation(f,entity,item.lexical)||
                    dormant_search(f,entity,item.lexical)||dormant_text(f,entity,item.lexical)||
-                   dormant_predicate(f,entity,item.lexical))break;
+                   dormant_predicate(f,entity,item.lexical)||dormant_new(f,entity,item.lexical))break;
                 if(entity && entity->is_consteval) {register_immediate(f,entity);break;}
                 if(!entity || !entity->defined || entity->member || entity->templated || !f.body.body ||
                     f.body.try_block || f.body.ctor_initializer || !binding_identity(f.declared) || !entity->type ||
@@ -3338,6 +3339,7 @@ class Check {
                 const auto& s=static_cast<const SimpleDecl&>(*d);
                 for(const auto& i:s.declarators) {
                     observe_allocation_role(i.declared,i.declarator);
+                    if(deleted_new(s,i,item.lexical))continue;
                     if(!i.initializer&&!s.attributes&&i.declarator)
                         observe_expected_provider_alias_prototype(i.declared,item.lexical);
                     if(i.declared && i.declared->kind==BindingKind::TypeAlias && !i.initializer)
@@ -3397,7 +3399,7 @@ class Check {
                 break;}
             case DeclKind::Alias:{const auto& a=static_cast<const AliasDecl&>(*d);
                 if(!summaries_) {
-                    if(!forwards_.policy_alias(a,item.lexical)&&
+                    if(!forwards_.policy_alias(a,item.lexical)&&!new_type_alias(a,item.lexical)&&
                        !type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)&&
                        !expected_provider_declaration_alias(a,item.lexical))type_alias(a.declared,d->location);
                 } else if(grouped_observation_&&(type_only_cv_result_alias(a)||type_only_remove_pointer_result_alias(a)))
