@@ -212,7 +212,7 @@
                 (numeric_instance(key,entity)||comparison_limits(key,entity));
         };
         if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,default_probes_,inert_class_templates_,record_formations_,
-                                                     budget_,selected,probe,instance,check_traits)) {
+                                                     budget_,selected,probe,instance,check_traits,inline_instances_)) {
             if(!valid_forward)unknown(UINT32_MAX,"unaccounted specialization of a declaration-only opaque template");
             else if(!valid_sequence)unknown(UINT32_MAX,"specialization of declaration-only bounded integer sequence");
             else if(!valid_tag)unknown(UINT32_MAX,"specialization of declaration-only dispatch tag");

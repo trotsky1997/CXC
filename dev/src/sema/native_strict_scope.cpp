@@ -127,7 +127,8 @@ struct NativeStrictTemplateAudit {
     static bool none_selected(const Analyzer& analyzer,
                               const Patterns& patterns,const Probes& probes,const Classes& classes,const Formations& formations,
                               std::size_t& budget,const FunctionEntity*& selected,const VariableEntity*& probe,
-                              const ClassEntity*& instance,const CheckClass& check_class) {
+                              const ClassEntity*& instance,const CheckClass& check_class,
+                              const std::unordered_set<const FunctionEntity*>& deferred) {
         const auto& cache=analyzer.specializations_;
         const auto slots=cache.capacity();
         if(slots>budget)return false;
@@ -163,6 +164,10 @@ struct NativeStrictTemplateAudit {
                 // An unrelated template-id can hit exactly this key. The
                 // converters share one key; the guide forms its own once.
                 if(facts->dependent_repeats==formations.at(static_cast<const ClassEntity*>(entity)))return true;
+            }
+            if(entity->kind==EntityKind::Function) {
+                const auto* method=static_cast<const FunctionEntity*>(entity);
+                if(deferred.contains(method))return method->primary==key.primary&&key.count==1;
             }
             note(key.primary);
             if(entity->kind==EntityKind::Function)note(static_cast<const FunctionEntity*>(entity)->primary);
@@ -752,7 +757,7 @@ class Check {
                 if(deferred_byte_operations_.contains(f)) {
                     unknown(UINT32_MAX,"byte operation demand lacks a checked pointer extent or value proof");return;
                 }
-                if(inert_function_demand(f)&&!range_.consume_projection(node)) {
+                if(inert_function_demand(f)&&!inline_instances_.contains(f)&&!range_.consume_projection(node)) {
                     unknown(UINT32_MAX,"runtime demand on a declaration-only function template");return;
                 }
                 if(!check_opaque_demand(f))return;
@@ -1363,6 +1368,7 @@ class Check {
 #include "sema/native_strict_dormant_search.inc"
 #include "sema/native_strict_dormant_text.inc"
 #include "sema/native_strict_dormant_predicates.inc"
+#include "sema/native_strict_inline_owner.inc"
 #include "sema/native_strict_enum_bitwise.inc"
 #include "sema/native_strict_namespace_constant.inc"
 #include "sema/native_strict_pair_source.inc"
@@ -3283,6 +3289,7 @@ class Check {
                    !tag_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !inert_type_tag(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !inert_byte_record(static_cast<const ClassDecl&>(*d))&&
+                   !inline_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !static_scalar_class(static_cast<const ClassDecl&>(*d)) &&
                    !static_byte_class(static_cast<const ClassDecl&>(*d)))class_declaration(static_cast<const ClassDecl&>(*d));
                 break;
@@ -3707,13 +3714,15 @@ public:
         }
         prepare_grouped_provider_runtime();
         prepare_grouped_caller_runtime();
+        if(!prepare_inline_closure())
+            unknown(UINT32_MAX,"inline storage has an external, unbounded or unresolved demand");
         prepare_integral_graph();
         prepare_selectors();
         prepare_byte_graph();
         for(std::size_t index=0;index<order_.size();++index) {
             if(exhausted_)break;
             const auto* f=order_[index];
-            if(selectors_.contains(f))continue;
+            if(selectors_.contains(f)||inline_closure_.contains(f))continue;
             function_=f;locals_.clear();active_unions_.clear();wide_record_read_operands_.clear();owner_loans_.clear();arithmetic_in_function_=false;borrow_parameters_.clear();mutable_bool_parameter_=nullptr;array_view_parameter_=nullptr;enum_parameter_=nullptr;scopes_.clear();
             loops_.clear();active_loops_.clear();active_indices_.clear();
             loop_work_remaining_=loop_work_limit;loop_multiplier_=1;

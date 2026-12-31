@@ -60,6 +60,19 @@ public:
 	~Analyzer();
     void observe_instantiations(cxc::support::PhaseCounter* value) { instantiation_time_=value; }
 
+    // The ordinary emission demand list is a set per epoch. Strict needs
+    // the actual origin of every use, including repeated uses in distinct
+    // namespace inline bodies that share the same root epoch.
+    struct NativeFunctionUse {
+        const FunctionEntity* caller;
+        const FunctionEntity* target;
+        bool call;
+    };
+    void observe_native_uses() { native_use_observer_=true; }
+    const std::vector<NativeFunctionUse>* native_function_uses() const {
+        return native_use_observer_&&!native_use_overflow_?&native_uses_:nullptr;
+    }
+
 	void analyze(const syntax::TranslationUnit& unit,
         const std::vector<NativeModuleImportSpec>* imports=nullptr,
         std::vector<NativeModuleImportBinding>* imported_bindings=nullptr,
@@ -264,6 +277,8 @@ public:
 	static bool OriginalStorageAvailable(const VariableEntity* variable);
 
 private:
+    bool native_use_observer_=false,native_use_overflow_=false;
+    std::vector<NativeFunctionUse> native_uses_;
     PointerMap native_import_entities_,native_import_names_;
     std::vector<NativeModuleImportCall>* native_import_calls_=nullptr;
     void predeclare_native_imports(const std::vector<NativeModuleImportSpec>&,

@@ -1336,7 +1336,24 @@ def strict_safety(path):
         raise ValueError("expected one Strict policy and one summary")
     return rows[0],rows[1]
 
+def checked_inline_storage(s):
+    # A nonempty owner proof has at least one distinct constructor and
+    # destructor, one function per adapter and a call for each specialization.
+    fields=("inlineStorageFunctions","inlineStorageAbsent","inlineStorageClasses",
+            "inlineStorageInstances","inlineStorageCalls")
+    keys={k for k in s if k.startswith("inlineStorage")}
+    if not keys:
+        return True
+    if (keys!=set(fields) or "emptyTranslationUnit" in s or
+            any(type(s[k]) is not int or s[k]<0 for k in fields)):
+        return False
+    functions,absent,classes,instances,calls=(s[k] for k in fields)
+    return (classes>0 and classes+instances<functions==absent<=4096 and
+            instances<=calls<=1<<19)
+
 def checked_evidence(policy,s,diag,dep,source,obj):
+    if not checked_inline_storage(s):
+        return False
     if (policy["schema"]!="cxc.native.safety.v1" or policy["backend"]!="native" or
             policy["frontend"]!="CXCfronted" or policy["scope"]!="native-runtime-scope-v1" or
             policy["rulesScope"]!="native-language-rules-v1" or type(policy["mode"]) is not int or

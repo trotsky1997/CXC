@@ -2421,6 +2421,7 @@ void configure_header_analyzer(sema::Analyzer& analyzer, syntax::SyntaxUnit& uni
 {
     analyzer.set_source_language(options);
     analyzer.set_atomics_enabled(options.atomics_enabled);
+    if(invocation.native_strict&&!invocation.strict_program)analyzer.observe_native_uses();
     if (options.language == SourceLanguage::Cxx)
         analyzer.set_number_dialect(options.literals);
     analyzer.set_hosted(options.driver_language());
@@ -2707,6 +2708,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             }
             sema::NativeAllocationSourceIdentity provisional_source;
             std::vector<const sema::FunctionEntity*> checked_functions,checked_static_members;
+            std::vector<const sema::FunctionEntity*> inline_owners;
             std::vector<const sema::FunctionEntity*> dormant_predicates;
             std::vector<const sema::FunctionEntity*> dormant_searches;
             std::vector<const sema::FunctionEntity*> dormant_text,dormant_text_callees;
@@ -3283,6 +3285,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 for(const auto& c:integral_plan.operations)selected_integer_candidates.insert(c.expression);
                 pair_calls=std::move(result.pair_calls);
                 checked_static_members=std::move(result.checked_static_members);
+                inline_owners=std::move(result.inline_owner_functions);
+                strict->inline_owner_functions+=inline_owners.size();
+                strict->inline_owner_classes+=result.inline_owner_classes;
+                strict->inline_owner_calls+=result.inline_owner_calls;
+                strict->inline_owner_instances+=result.inline_owner_instances;
                 dormant_predicates=std::move(result.dormant_predicates);
                 strict->dormant_predicates+=dormant_predicates.size();
                 strict->dormant_enum_unions+=result.dormant_enum_unions;
@@ -3444,6 +3451,13 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             lowering_phase.finish();
             if(isolated&&lowering.existing_function_symbol(isolated)!=lowir::kNoId)
                 invocation.recheck->proof.reject("lowered-symbol");
+            if(strict)for(const auto* f:inline_owners) {
+                if(!f||lowering.existing_function_symbol(f)!=lowir::kNoId) {
+                    strict->findings.push_back({"CXN0001","inline storage body has a lowered symbol",path,0,0,true});
+                    return strict_result(invocation,*strict);
+                }
+                ++strict->inline_owner_absent;
+            }
             if(strict&&(!dormant_text.empty()||!dormant_text_tables.empty()||!dormant_text_callees.empty())) {
                 // No demand, including a lowered reference without a body,
                 // may cross this non-executable query boundary.

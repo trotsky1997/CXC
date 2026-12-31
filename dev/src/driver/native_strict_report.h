@@ -263,6 +263,8 @@ struct NativeStrictReport {
     std::size_t sdk_inert_opaque_alias_checks=0,sdk_inert_opaque_forward_checks=0,sdk_inert_opaque_demand_checks=0;
     std::size_t enum_bitwise_declaration_checks=0;
     std::size_t byte_bridge_declaration_checks=0,byte_service_class_checks=0,byte_service_declaration_checks=0;
+    std::size_t inline_owner_functions=0,inline_owner_absent=0,inline_owner_classes=0;
+    std::size_t inline_owner_instances=0,inline_owner_calls=0;
     std::size_t dormant_predicates=0,dormant_predicates_not_lowered=0;
     std::size_t dormant_enum_unions=0,dormant_enum_points=0,dormant_enum_ranges=0,dormant_guarded_reads=0;
     std::size_t dormant_search_functions=0,dormant_search_edges=0,dormant_search_not_lowered=0;
@@ -448,6 +450,11 @@ struct NativeStrictReport {
         initialized_functions == functions &&
         ((!dormant_search_functions&&!dormant_search_edges&&!dormant_search_not_lowered)||
          (!empty_translation_unit&&dormant_search_functions==8&&dormant_search_edges==5&&dormant_search_not_lowered==8)) &&
+        inline_owner_absent==inline_owner_functions&&
+        ((!inline_owner_functions&&!inline_owner_classes&&!inline_owner_calls&&!inline_owner_instances)||
+         (!empty_translation_unit&&inline_owner_classes&&inline_owner_functions<=4096&&
+          inline_owner_instances<=inline_owner_calls&&inline_owner_calls<=(1u<<19)&&
+          inline_owner_classes+inline_owner_instances<inline_owner_functions))&&
         (!empty_translation_unit||!dormant_predicates) &&
         dormant_predicates==dormant_predicates_not_lowered&&dormant_guarded_reads%2==0&&
         dormant_predicates==dormant_enum_unions+dormant_guarded_reads/2&&
@@ -662,6 +669,12 @@ struct NativeStrictReport {
             out << ",\"unsupported\":" << (d.unsupported?"true":"false") << "}\n";
         }
         out << "{\"kind\":\"summary\",\"functions\":" << functions;
+        if(inline_owner_functions)out
+            << ",\"inlineStorageFunctions\":" << inline_owner_functions
+            << ",\"inlineStorageAbsent\":" << inline_owner_absent
+            << ",\"inlineStorageClasses\":" << inline_owner_classes
+            << ",\"inlineStorageInstances\":" << inline_owner_instances
+            << ",\"inlineStorageCalls\":" << inline_owner_calls;
         byte_unit.write(out);
         if(integral.source_functions)out
             << ",\"integralSourceFunctions\":" << integral.source_functions
