@@ -261,6 +261,10 @@ ObjectCompiler::ObjectCompiler(lowir::Program& program, ObjectStats& stats, EhMo
 	  cold_sections_(optimization_level >= 1 && target == Target::Linux)
 {
 	image_.target = target;
+    if(stats_.arithmetic_abi&&(!stats_.strict_machine||optimization_level!=0||target!=Target::Linux||
+        eh_model!=EhModel::Course||compile_device!=cxc::gpu_compile::Device::cpu||
+        stats_.candidate_machine||code_options.assembly_text))
+        throw BackendError("Strict arithmetic needs ordinary O0 Linux x64 Course CPU emission");
 	selector_.set_target(target);
     selector_.set_static_elf_tls(target==Target::Linux);
 	if (target_model::is_i386(target))
@@ -639,7 +643,7 @@ void ObjectCompiler::function(lowir::SymbolId symbol)
         }
         if(candidate&&((candidate_role==NativeProgramEntryRole::provider)!=(provider!=nullptr)||allocation))
             throw BackendError("candidate own provider ABI identity");
-        auto proof=ValidateNativeStrictAbi(program_,symbol,mir_,allocation,provider,scoped);
+        auto proof=ValidateNativeStrictAbi(program_,symbol,mir_,allocation,provider,scoped,stats_.arithmetic_abi);
         if(provider&&proof.supported())++stats_.expected_provider_abi_entries;
         stats_.abi_functions+=proof.functions;
         stats_.abi_calls+=proof.calls;
@@ -1732,11 +1736,15 @@ void ObjectCompiler::finish(ObjectFile& out)
     // cannot shift the ABI transcript onto another retained function.
     if(stats_.strict_machine&&strict_transfers_.size()!=ranges_.size())
         throw BackendError("native Strict emitted range lacks final MIR transfer plan");
+    if(stats_.arithmetic_abi&&(stats_.arithmetic_abi->functions.size()!=ranges_.size()||
+       !stats_.pruned_machine_symbols.empty()||!stats_.retained_machine_ranges.empty()))
+        throw BackendError("Strict arithmetic must own every emitted range exactly once");
     for(std::size_t i=0;i<ranges_.size();++i) {
         const auto& range=ranges_[i];
         if(stats_.strict_machine&&strict_transfers_[i].owner!=range.symbol)
             throw BackendError("native Strict emitted range and final MIR owner differ");
         if(range.dropped) {
+            if(stats_.arithmetic_abi)throw BackendError("Strict arithmetic cannot drop checked owners");
             if(stats_.strict_machine||stats_.selected_caller_abi.observed()) stats_.pruned_machine_symbols.push_back(range.symbol);
             continue;
         }

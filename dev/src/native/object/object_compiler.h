@@ -85,6 +85,7 @@ struct ObjectStats
     // Actual post-placement code range identities. Collected only for the
     // Native Strict validator, not a parallel source-to-machine guess.
     bool strict_machine=false;
+    const NativeStrictArithmeticAbi* arithmetic_abi=nullptr;
     NativeStrictAllocationAbiIdentity provisional_allocation_abi;
     // Only populated by the diagnostic-only finalized provider proof.
     NativeStrictExpectedProviderAbiIdentity expected_provider_abi[3]{};

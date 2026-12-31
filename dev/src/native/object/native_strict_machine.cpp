@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "native/object/native_strict_machine.h"
+#include "native/object/native_strict_arithmetic.hpp"
 #include "native/object/native_strict_allocation_machine.h"
 #include "native/object/object_file.h"
 #include "native/mir/registers.h"
 
 #include <algorithm>
+#include <bit>
 #include <utility>
 #include <unordered_map>
 #include <unordered_set>
@@ -274,6 +276,8 @@ struct PairFrame {
     }
 };
 
+#include "native/object/native_strict_arithmetic_machine.inc"
+
 class Validator {
     const ObjectFile& object_;
     const std::vector<MachineFunctionRange>& ranges_;
@@ -356,9 +360,16 @@ class Validator {
         // A structural-only observation has no MIR ownership at all. Never
         // accept a mixture of structural ranges and bound Strict ranges.
         const bool bound=ranges_.front().transfers.owner!=kNone;
+        const bool arithmetic=bool(ranges_.front().transfers.arithmetic);
+        if(arithmetic&&(!bound||allocation_||ranges_.size()>256||(tls_&&!tls_->empty())))
+            return reject("invalid arithmetic machine ownership");
+        std::unordered_set<std::string> arithmetic_names;
+        std::size_t division_owners=0;
         std::size_t remaining=kMaxEntries;
         for(const auto& r:ranges_) {
             const auto& plan=r.transfers;
+            if(arithmetic!=bool(plan.arithmetic))
+                return reject("incomplete arithmetic machine ownership",r.object_symbol,r.offset);
             if(plan.owner!=(bound?r.lowir_symbol:kNone)||(!bound&&!plan.calls.empty())||
                plan.calls.size()>remaining)
                 return reject("native machine MIR transfer plan ownership or budget",r.object_symbol,r.offset);
@@ -408,10 +419,24 @@ class Validator {
             const auto& s=object_.symbols[r.object_symbol];
             if(s.type!=SymbolType::Function||s.section!=r.section||s.value!=r.offset||s.size!=r.size)
                 return reject("native machine function symbol does not own emitted range",r.object_symbol,r.offset);
+            if(arithmetic) {
+                const auto& p=*plan.arithmetic;
+                const auto divides=p.identity.divisions!=0;
+                if(p.identity.symbol!=r.lowir_symbol||p.name.empty()||!arithmetic_names.insert(p.name).second||
+                   p.name!=object_.symbol_name(r.object_symbol)||s.binding!=(p.local?Binding::Local:Binding::Global)||
+                   s.visibility!=Visibility::Default||
+                   divides!=bool(division_symbols_&&division_symbols_->count(r.lowir_symbol)))
+                    return reject("arithmetic physical symbol or division owner mismatch",r.object_symbol,r.offset);
+                division_owners+=divides;
+            }
             by_section_[r.section].push_back(&r);
         }
+        if(arithmetic&&division_symbols_&&division_owners!=division_symbols_->size())
+            return reject("extra arithmetic division owner");
         for(uint32_t i=1;i<object_.symbols.size();++i) {
             const auto& s=object_.symbols[i];
+            if(arithmetic&&s.type==SymbolType::Function&&!symbols_.count(i))
+                return reject("arithmetic function alias or missing owner",i,s.value);
             if(s.type!=SymbolType::Function||s.section==kUndefinedSection||s.section==kAbsoluteSection||s.section==kCommonSection)continue;
             // A defined alias may name the exact same complete code region;
             // no hidden executable object/function bytes are admitted.
@@ -490,6 +515,11 @@ class Validator {
     }
     bool function(const Section& sec,const MachineFunctionRange& range,
                   const std::vector<const Relocation*>& relocs,std::size_t& ri) {
+        if(range.transfers.arithmetic) {
+            ArithmeticReadback readback(range,sec,relocs,ri,symbols_,out_);
+            return readback.run()||reject("arithmetic machine differs from checked final MIR",
+                                          range.object_symbol,readback.offset());
+        }
         const uint64_t end=range.offset+range.size;
         const bool bound=range.transfers.owner!=kNone;
         const auto& calls=range.transfers.calls;

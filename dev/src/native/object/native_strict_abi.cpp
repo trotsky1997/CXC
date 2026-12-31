@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "native/object/native_strict_abi.h"
+#include "native/object/native_strict_arithmetic.hpp"
 #include "native/object/native_program_candidate_machine.hpp"
 #include "native/object/native_source_result_echo_mir.hpp"
 #include "lowir/program.h"
@@ -44,6 +45,7 @@ bool integer_pair(Type type,uint8_t classes) {
     return type==Type::object(16,3)&&classes==pair;
 }
 using PairKind=NativeStrictPairKind;
+using Role=NativeStrictArithmeticRole;
 struct Boundary {
     const lowir::Signature* signature;
     uint32_t mask,reg_count,stack_count,stack_bytes;
@@ -60,6 +62,8 @@ class Check {
     const NativeStrictAllocationAbiIdentity* allocation_;
     const NativeStrictExpectedProviderAbiIdentity* provider_;
     const NativeProgramCandidateAbiBoundary* candidate_;
+    const NativeStrictArithmeticAbi* arithmetic_;
+    std::unordered_map<uint32_t,NativeStrictArithmeticFunction> arithmetic_owners_;
     std::size_t allocation_calls_=0,release_calls_=0;
     bool allocation_boundary(uint32_t symbol) const {
         return allocation_&&symbol_==allocation_->function&&
@@ -74,6 +78,7 @@ class Check {
     bool pair_frame_=false;
     std::unordered_map<int32_t,uint32_t> pair_inputs_;
     std::unordered_set<int32_t> pair_homes_;
+#include "native/object/native_strict_arithmetic_mir.inc"
     bool reject(const char* message) {
         if(out_.unsupported.empty()) {
             out_.unsupported=message;out_.instruction=instruction_;
@@ -130,6 +135,9 @@ class Check {
             reject("provisional allocation ABI lacks exact selected fixed C declaration");return nullptr;
         }
         if(!work(sig.parameter_count+1))return nullptr;
+        if(arithmetic_&&!arithmetic_signature(symbol,sig)) {
+            reject("arithmetic ABI owner or fixed parameter contract differs");return nullptr;
+        }
         uint32_t pair_count=0,pair_mask=0;
         for(uint32_t i=0;i<sig.parameter_count;++i) {
             const auto& p=program_.parameters[sig.first_parameter+i];
@@ -144,6 +152,9 @@ class Check {
             }
             const bool borrow=p.type==Type::pointer(8)&&p.pass==ir_model::PPM_BY_ADDRESS&&
                 (p.object_bytes==1||p.object_bytes==4);
+            // arithmetic_signature already checked the exact position, pass
+            // mode and extent, including the private aggregate helper.
+            const bool output=arithmetic_&&p.type==Type::pointer(8);
             const bool release_pointer=external&&!alloc&&i==0&&p.type==Type::pointer(8)&&
                 p.pass==ir_model::PPM_DIRECT&&!p.object_bytes;
             const bool provider_result=provider&&i==0&&p.type==Type::pointer(8)&&
@@ -151,7 +162,7 @@ class Check {
             const bool selected_p0=candidate_&&candidate_->first_parameter(program_,machine_,symbol_,symbol,id,i,p);
             if((provider&&i==0&&!provider_result)||
                (provider&&i==1&&(p.type!=Type::scalar(TypeKind::I64)||p.pass!=ir_model::PPM_DIRECT||p.object_bytes))||
-               (!provider_result&&!selected_p0&&!borrow&&!release_pointer&&(!closed_scalar(p.type)||p.pass!=ir_model::PPM_DIRECT||p.object_bytes))||
+               (!provider_result&&!selected_p0&&!borrow&&!release_pointer&&!output&&(!closed_scalar(p.type)||p.pass!=ir_model::PPM_DIRECT||p.object_bytes))||
                (!provider_result&&!selected_p0&&p.alias!=ir_model::PALM_DEFAULT)||p.classes||
                p.shape!=ir_model::AggregateShape{}||p.shape.reserved) {
                 reject("ABI parameter outside fixed direct scalar boundary");return nullptr;
@@ -279,6 +290,8 @@ class Check {
     bool entry_pairs(const Boundary& b) {
         if(!b.pair_count)return true;
         uint32_t at=block_first_;
+        if(arithmetic_&&arithmetic_owners_.at(symbol_).role==Role::PairOutput&&
+           at!=block_end_&&saved_move(machine_.insts[at],RDI))++at;
         for(const auto& param:machine_.params)if(param.type.is_object()) {
             const auto first=param.first_part;
             if(!pair_move(PairKind::Entry,at,kArgGprs[first],kArgGprs[first+1]))return false;
@@ -302,6 +315,10 @@ class Check {
         // The actual call plan only stores the first return register. The
         // immediately following pair stores independently witness RDX.
         uint32_t at=instruction_-b.pair_count*2;
+        if(arithmetic_&&arithmetic_owners_.at(inst.ops[0].symbol).role==Role::PairOutput) {
+            if(at==block_first_)return reject("missing trailing output argument");
+            --at; // final MOV of the exact owner pointer is checked separately
+        }
         for(unsigned slot=0;slot<6;++slot)if(b.pair_mask&reg_bit(kArgGprs[slot])) {
             if(slot==5)return reject("two-INTEGER outgoing argument has no second register");
             if(!pair_move(PairKind::Argument,at,kArgGprs[slot],kArgGprs[slot+1]))return false;
@@ -382,7 +399,7 @@ class Check {
             return reject("selected provider own ABI requires one complete returning MIR block");
         if(provider_)if(const char* error=check_native_source_result_echo_mir(machine_))return reject(error);
         if(pair_frame_) {
-            if(!machine_.stack_size||machine_.stack_size>(1u<<20)||machine_.preserve_mask||
+            if(!machine_.stack_size||machine_.stack_size>(1u<<20)||(!arithmetic_&&machine_.preserve_mask)||
                machine_.shrink_wrapped||machine_.eh_records_pushed||machine_.blocks.empty())
                 return reject("two-INTEGER requires a bounded fixed frame without register saves");
             if(!work(machine_.bindings.size()))return false;
@@ -409,7 +426,9 @@ class Check {
                 const auto& inst=machine_.insts[instruction_];
                 if(!work())return false;
                 if(inst.nops>3)return reject("ABI MIR operand count outside actual instruction");
-                if(pair_frame_&&inst.op==Op::CopyBytes) {
+                // Owner writeback is not a frame copy. On the arithmetic
+                // route arithmetic_mir checks the exact reference protocol.
+                if(pair_frame_&&inst.op==Op::CopyBytes&&!(arithmetic_&&inst.ops[0].is_reg())) {
                     const auto& dst=inst.ops[0];const auto& src=inst.ops[1];
                     const int64_t delta=int64_t(dst.disp)-src.disp;
                     if(inst.nops!=2||inst.flags||inst.aux!=16||inst.aux2!=8||!frame_home(dst)||
@@ -475,8 +494,9 @@ class Check {
     }
 public:
     Check(const lowir::Program& p,uint32_t symbol,const Function& f,const NativeStrictAllocationAbiIdentity* allocation,
-          const NativeStrictExpectedProviderAbiIdentity* provider,const NativeProgramCandidateAbiBoundary* candidate)
-        :program_(p),machine_(f),symbol_(symbol),allocation_(allocation),provider_(provider),candidate_(candidate){}
+          const NativeStrictExpectedProviderAbiIdentity* provider,const NativeProgramCandidateAbiBoundary* candidate,
+          const NativeStrictArithmeticAbi* arithmetic)
+        :program_(p),machine_(f),symbol_(symbol),allocation_(allocation),provider_(provider),candidate_(candidate),arithmetic_(arithmetic){}
     NativeStrictAbiResult run() {
         if(provider_&&(provider_->function!=symbol_||allocation_)) {
             reject("selected provider own ABI identity differs");return std::move(out_);
@@ -484,8 +504,11 @@ public:
         if(candidate_&&(!candidate_->observed()||provider_||allocation_)) {
             reject("selected candidate ABI boundary identity differs");return std::move(out_);
         }
+        if(arithmetic_&&!arithmetic_unit()) {
+            reject("arithmetic numeric owner set or target differs");return std::move(out_);
+        }
         const auto* own=boundary(symbol_);
-        if(own&&check_entry(*own)&&check_plans()&&check_mir(*own)) {
+        if(own&&check_entry(*own)&&check_plans()&&check_mir(*own)&&(!arithmetic_||arithmetic_mir())) {
             if(allocation_&&symbol_==allocation_->function&&
                (allocation_calls_!=1||release_calls_!=1))reject("provisional allocation ABI plan and actual calls differ");
             else if(out_.calls!=machine_.abi_calls.size())
@@ -502,7 +525,8 @@ public:
 NativeStrictAbiResult ValidateNativeStrictAbi(const lowir::Program& program,uint32_t symbol,
                                                 const Function& function,const NativeStrictAllocationAbiIdentity* allocation,
                                                 const NativeStrictExpectedProviderAbiIdentity* provider,
-                                                const NativeProgramCandidateAbiBoundary* candidate) {
-    return Check(program,symbol,function,allocation,provider,candidate).run();
+                                                const NativeProgramCandidateAbiBoundary* candidate,
+                                                const NativeStrictArithmeticAbi* arithmetic) {
+    return Check(program,symbol,function,allocation,provider,candidate,arithmetic).run();
 }
 }

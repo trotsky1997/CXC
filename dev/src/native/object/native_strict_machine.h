@@ -27,6 +27,12 @@ struct NativeStrictMachineResult {
     std::size_t relocation_checks=0,section_checks=0,symbol_checks=0,tls_relocation_checks=0;
     std::size_t transfer_plan_checks=0,direct_transfer_checks=0;
     std::size_t pair_entries=0,pair_arguments=0,pair_results=0,pair_returns=0,pair_copies=0;
+    // Embedded switch data and trap padding are checked separately from
+    // executable instructions and are never counted as code bytes.
+    std::size_t arithmetic_functions=0,aggregate_entries=0,aggregate_calls=0;
+    std::size_t word_outputs=0,pair_outputs=0,output_copies=0,output_stores=0;
+    std::size_t unsigned_divisions=0,left_shifts=0,right_shifts=0;
+    std::size_t jump_tables=0,table_entries=0,table_padding_bytes=0;
     bool supported() const {return unsupported.empty();}
 };
 NativeStrictMachineResult ValidateNativeStrictMachine(const object::ObjectFile&,
