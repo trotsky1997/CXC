@@ -248,83 +248,280 @@ def empty_elf(stream,header,size):
         cursor+=len(data)
     return cursor<=offset and offset-cursor<8 and not any(image[cursor:offset])
 
-def inline_constant_elf(stream,sections,proof):
-    """Reconcile weak scalar definitions even when the reported list is absent."""
-    values=proof.get("inlineConstants",[])
-    count=proof.get("inlineConstantsVerified",0)
-    if (not isinstance(values,list) or type(count) is not int or count!=len(values) or count>4096 or
-            ("inlineConstants" in proof)!=("inlineConstantsVerified" in proof) or
-            (count and not count<=proof["constantValueChecks"])):
+# All or none. A zero count in a declared projection is an observation,
+# not permission to omit that check. objectCallChecks currently records
+# only same-unit calls on the checked by-value pair path.
+PAIR_FIELDS=tuple("pair"+field for field in (
+    "Records SourceFunctions SourceInputs SourceCalls SourceArguments SourceResults SourceResultFunctions "
+    "LowIRFunctions LowIRInputs LowIRCalls LowIRArguments LowIRResults LowIRReturns LowIRCopies "
+    "LowIRPaddedCopies LowIRFieldCopies MachineFunctions PrunedFunctions MachineEntries MachineArguments "
+    "MachineCalls MachineResults MachineReturns MachineCopies").split())
+
+def checked_pair_evidence(s):
+    declared={k for k in s if k.startswith("pair")}
+    if not declared:
+        return s.get("objectCallChecks",0)==0
+    if declared!={*PAIR_FIELDS,"pairPhysicalVerified"} or s["pairPhysicalVerified"] is not True:
         return False
-    wanted={}
-    for row in values:
-        name=row["name"]
-        bits=row["bits"]
-        if (type(bits) is not int or not 0<=bits<=0xffffffff or not isinstance(name,str)
-                or not name or "\0" in name or len(name)>1024 or name in wanted):
+    common=("functions runtimeCallChecks objectLayoutChecks objectLifetimeChecks objectCallChecks "
+            "objectMemoryRegions objectFieldWrites abiCalls abiParameterChecks abiRegisterArguments "
+            "machineInstructions machineFunctions machinePrunedFunctions").split()
+    if any(type(s.get(k)) is not int or s[k]<0 for k in (*PAIR_FIELDS,*common)):
+        return False
+    if any(k in s for k in ("emptyTranslationUnit","emptyLowIR","emptyObject")):
+        return False
+    for phase in ("Functions","Inputs","Calls","Arguments","Results"):
+        if s["pairSource"+phase]!=s["pairLowIR"+phase]:
             return False
-        wanted[name]=bits
+    f,inputs,calls,args,results,returns=(s["pairSource"+k] for k in
+        ("Functions","Inputs","Calls","Arguments","Results","ResultFunctions"))
+    copies,padded,field=(s["pairLowIR"+k] for k in ("Copies","PaddedCopies","FieldCopies"))
+    if not (0<s["pairRecords"]<=f<=min(256,s["functions"]) and s["pairRecords"]<=s["objectLayoutChecks"] and
+            f<=inputs<=3*f and calls==s["objectCallChecks"]<=min(32768,s["runtimeCallChecks"],s["abiCalls"]) and
+            calls<=args<=3*calls and results<=calls and (not results or returns) and
+            returns==s["pairLowIRReturns"]<=f and inputs+args+results<=s["objectLifetimeChecks"] and
+            inputs+args<=s["abiRegisterArguments"]<=s["abiParameterChecks"]):
+        return False
+    # Entry homes and returned call values are materialized with CopyObject.
+    # A return can reuse its result slot. Field copies each write both words.
+    if not (padded<=copies and inputs+results<=copies and field*2<=s["objectFieldWrites"] and
+            inputs+args+max(results,returns)<=copies+field<=inputs+args+results+returns and
+            2*(copies+field)<=s["objectMemoryRegions"]):
+        return False
+    if s["pairRecords"]==1 and padded not in (0,copies):
+        return False
+    kept,entries,passed,edges,got,sent,moves=(s["pairMachine"+k] for k in
+        ("Functions","Entries","Arguments","Calls","Results","Returns","Copies"))
+    pruned=s["pairPrunedFunctions"]
+    # The production machine checker matches each retained owner, register
+    # and relocation. Compare aggregate counts without billing a pruned body
+    # as physical work. Frame MOVUPS copies exclude incoming spills.
+    if not (kept+pruned==f and kept<=s["machineFunctions"] and pruned<=s["machinePrunedFunctions"] and
+            kept<=entries<=3*kept and pruned<=inputs-entries<=3*pruned and
+            edges<=calls and edges<=passed<=3*edges and calls-edges<=args-passed<=3*(calls-edges) and
+            got<=edges and got<=results and results-got<=calls-edges and
+            sent<=kept and 0<=returns-sent<=pruned and moves<=copies-inputs-results and
+            2*(entries+passed+got+sent+moves)+edges<=s["machineInstructions"]):
+        return False
+    if not kept and (edges or moves):
+        return False
+    return bool(pruned) or (entries,edges,passed,got,sent)==(inputs,calls,args,results,returns)
+
+
+def _pair_machine_elf(sections,symbols,read,proof):
+    """Independent cross-check of owned code and actual direct call fields.
+
+    The compiler's full MIR and decoder still own register and type proofs.
+    A stripped object alone cannot reconstruct source pair identities.
+    """
+    from bisect import bisect_right
+    if not checked_pair_evidence(proof):
+        return False
+    if "pairPhysicalVerified" not in proof:
+        return True
+    functions=set()
+    ranges=[]
+    for i,(_,info,_,section,start,size) in enumerate(struct.iter_unpack("<IBBHQQ",symbols)):
+        if info&15!=2 or not section:
+            continue
+        if (section>=len(sections) or sections[section][1]!=1 or sections[section][2]&7!=6 or
+                not size or start+size>sections[section][5] or len(functions)>=proof["machineFunctions"]):
+            return False
+        functions.add(i)
+        ranges.append((section,start,start+size))
+    ranges.sort()
+    if (len(ranges)!=proof["machineFunctions"] or
+            sum(end-start for _,start,end in ranges)!=proof["machineCodeBytes"] or
+            any(a[0]==b[0] and a[2]>b[1] for a,b in zip(ranges,ranges[1:]))):
+        return False
+    calls=0
+    sites=set()
+    for _,kind,_,_,off,length,_,section,_,_ in sections:
+        if kind not in (4,9) or not sections[section][2]&4:
+            continue
+        if kind!=4:
+            return False
+        for at,info,addend in struct.iter_unpack("<QQq",read(off,length)):
+            # Bound x64 MIR transfers always use R_X86_64_PLT32, including
+            # local targets. The bare pair ABI admits no tail transfers.
+            if ((info&0xffffffff)!=4 or info>>32 not in functions or addend!=-4 or
+                    (section,at) in sites or not at or at+4>sections[section][5]):
+                return False
+            owner=bisect_right(ranges,(section,at))-1
+            if owner<0 or ranges[owner][0]!=section or ranges[owner][2]<at+4:
+                return False
+            inst=read(sections[section][4]+at-1,5)
+            if inst[0] not in (0xe8,0xe9) or any(inst[1:]):
+                return False
+            calls+=inst[0]==0xe8
+            sites.add((section,at))
+    return (proof["pairMachineCalls"]<=calls<=len(sites)<=proof["abiCalls"] and
+            (proof["machinePrunedFunctions"] or len(sites)==proof["abiCalls"]) and
+            (proof["pairMachineFunctions"]!=len(functions) or proof["pairMachineCalls"]==len(sites)))
+
+
+
+def inline_constant_elf(stream,sections,proof):
+    """Bind scalar and mask claims to the actual, bounded ET_REL tables."""
+    try:
+        return _constant_elf(stream,sections,proof)
+    except (KeyError,TypeError,ValueError,OverflowError,OSError,struct.error):
+        return False
+
+def _constant_elf(stream,sections,proof):
+    wanted={}
+    masks=0
+    for key,width in (("inlineConstants",4),("privateMasks",8),("inlineTags",1)):
+        values=proof.get(key,[])
+        count=proof.get(key+"Verified",0)
+        if (not isinstance(values,list) or type(count) is not int or count!=len(values) or count>4096 or
+                (key in proof)!=(key+"Verified" in proof)):
+            return False
+        if width==8:
+            masks=count
+        for row in values:
+            if not isinstance(row,dict) or set(row)!={"name","bits"}:
+                return False
+            name,bits=row["name"],row["bits"]
+            if (type(bits) is not int or not 0<=bits<1<<(width*8) or not isinstance(name,str)
+                    or not name or "\0" in name or len(name)>1024):
+                return False
+            name=name.encode("utf-8")
+            if name in wanted or len(name)>1024 or (width==1 and bits!=0):
+                return False
+            wanted[name]=(width,bits)
+    if wanted and (type(proof["constantValueChecks"]) is not int or len(wanted)>proof["constantValueChecks"]):
+        return False
+
+    # The native writer emits the section table last, without extended
+    # numbering. Check references before lookup, including unclaimed rows.
+    stream.seek(0)
+    header=stream.read(64)
+    end=struct.unpack_from("<Q",header,40)[0]
+    stride,nsec,shstr=struct.unpack_from("<HHH",header,58)
+    if (stride!=64 or nsec!=len(sections) or not 0<shstr<nsec or any(sections[0]) or
+            end+64*nsec!=stream.seek(0,os.SEEK_END) or sections[shstr][1]!=3):
+        return False
+    spans=[]
+    for _,kind,_,_,off,n,link,_,_,_ in sections:
+        if link>=nsec:
+            return False
+        if kind!=8 and n:  # SHT_NOBITS has no extent in the file.
+            if off<64 or off+n>end:
+                return False
+            spans.append((off,off+n))
+    spans.sort()
+    if any(a[1]>b[0] for a,b in zip(spans,spans[1:])):
+        return False
+
+    cap=64*1024*1024
+    def read(off,n):
+        if n>cap or off+n>end:
+            raise ValueError("out-of-range native ELF table")
+        stream.seek(off)
+        data=stream.read(n)
+        if len(data)!=n:
+            raise ValueError("truncated native ELF table")
+        return data
+
+    def string(data,i):
+        if i>=len(data):
+            raise ValueError("invalid native ELF string offset")
+        stop=data.find(b"\0",i,i+1025)
+        if stop<0:
+            raise ValueError("invalid native ELF string")
+        return data[i:stop]
+
     symtabs=[i for i,s in enumerate(sections) if s[1]==2]
     if len(symtabs)!=1:
         return False
     tab=symtabs[0]
-    _,_,_,_,offset,length,strings,_,_,stride=sections[tab]
-    if stride!=24 or length%24 or not 24<=length<=64*1024*1024 or sections[strings][1]!=3:
+    _,_,_,_,offset,length,strings,first_global,_,stride=sections[tab]
+    if (stride!=24 or length%24 or not 24<=length<=cap or sections[strings][1]!=3 or strings==shstr
+            or not 1<=first_global<=length//24):
         return False
-    start,size=sections[strings][4:6]
-    if size>64*1024*1024:
+    names=read(*sections[strings][4:6])
+    labels=read(*sections[shstr][4:6])
+    if not names or names[0] or names[-1] or not labels or labels[0] or labels[-1]:
         return False
-    stream.seek(start)
-    names=stream.read(size)
-    stream.seek(offset)
-    symbols=stream.read(length)
-    found={}
+    section_names=[string(labels,s[0]) for s in sections]
+    symbols=read(offset,length)
+    if any(symbols[:24]):
+        return False
+    groups={}
+    seen=set()
+    private=0
+    slots=set()
     for idx,(name,info,other,section,addr,n) in enumerate(struct.iter_unpack("<IBBHQQ",symbols)):
-        if info!=0x21:  # STB_WEAK / STT_OBJECT
+        if (section>=nsec and section not in (0xfff1,0xfff2)) or (idx<first_global)!=(info>>4==0):
+            return False
+        key=string(names,name)
+        if key not in wanted:
+            # Omission of the entire list must not hide a real object.
+            if info==0x21 or (info&15==1 and 0<section<nsec and
+                               sections[section][1]==1 and sections[section][2]&7==2):
+                return False
             continue
-        end=names.find(b"\0",name)
-        if end<=name or end-name>1024:
+        width,bits=wanted[key]
+        if (key in seen or other or not 0<section<nsec or n!=width or
+                info!=(0x01 if width==8 else 0x21)):
             return False
-        key=names[name:end].decode("utf-8")
-        if other or key not in wanted or section in found or addr or n!=4:
+        seen.add(key)
+        _,kind,flags,address,off,extent,link,extra,align,entry=sections[section]
+        if (section_names[section]!=b".rodata" or kind!=1 or address or link or extra or entry or
+                align!=(16 if width==1 else width) or off%align):
             return False
-        _,kind,flags,_,off,width,_,_,align,_=sections[section]
-        if kind!=1 or flags!=0x202 or width!=4 or align!=4:  # ALLOC | GROUP
+        if width!=8:  # STB_WEAK / STT_OBJECT, SHF_ALLOC | SHF_GROUP
+            if section in groups or addr or extent!=width or flags!=0x202:
+                return False
+            groups[section]=idx
+        else:  # STB_LOCAL / STT_OBJECT, one pool with disjoint full-width slots
+            if (private not in (0,section) or flags!=2 or extent!=8*masks or addr%8 or
+                    addr>=extent or addr in slots):
+                return False
+            slots.add(addr)
+            private=section
+        if read(off+addr,width)!=bits.to_bytes(width,"little"):
             return False
-        stream.seek(off)
-        if stream.read(4)!=struct.pack("<I",wanted.pop(key)):
-            return False
-        found[section]=idx
-    if wanted:
+    if len(seen)!=len(wanted):
         return False
-    if not found:
-        return True
+
+    tracked=set(groups)
+    if private:
+        tracked.add(private)
     owners=set()
-    for idx,(_,info,_,section,_,_) in enumerate(struct.iter_unpack("<IBBHQQ",symbols)):
-        if section in found and idx!=found[section] and info&15!=3:
-            return False
-        if section in found:
+    for idx,(name,info,other,section,addr,n) in enumerate(struct.iter_unpack("<IBBHQQ",symbols)):
+        if section in tracked:
+            # An unnamed section symbol can also be a relocation target.
+            if info&15==3:
+                if info!=3 or name or other or addr or n:
+                    return False
+            elif string(names,name) not in seen:
+                return False
             owners.add(idx)
     owned=set()
     for _,kind,_,_,off,n,link,signature,_,stride in sections:
         if kind==17:  # SHT_GROUP
-            if link!=tab or stride!=4 or n<8 or n%4 or n>64*1024*1024:
+            if link!=tab or stride!=4 or n<8 or n%4 or not 0<signature<length//24:
                 return False
-            stream.seek(off)
-            data=stream.read(n)
-            for (member,) in struct.iter_unpack("<I",data[4:]):
-                if member in found:
-                    if (member in owned or n!=8 or data[:4]!=b"\1\0\0\0" or found[member]!=signature):
+            data=read(off,n)
+            for (member,) in struct.iter_unpack("<I",memoryview(data)[4:]):
+                if not 0<member<nsec or member==private:
+                    return False
+                if member in tracked or signature in owners:
+                    if (member in owned or n!=8 or data[:4]!=b"\1\0\0\0" or groups.get(member)!=signature):
                         return False
                     owned.add(member)
         if kind in (4,9):  # SHT_RELA, SHT_REL
-            if signature in found or link!=tab or stride!=(24 if kind==4 else 16) or n%stride or n>64*1024*1024:
+            if (not 0<signature<nsec or signature in tracked or link!=tab or
+                    stride!=(24 if kind==4 else 16) or n%stride):
                 return False
-            stream.seek(off)
-            raw=stream.read(n)
-            if any(struct.unpack_from("<Q",raw,i+8)[0]>>32 in owners for i in range(0,n,stride)):
-                return False
-    return owned==set(found)
+            raw=read(off,n)
+            for i in range(0,n,stride):
+                symbol=struct.unpack_from("<Q",raw,i+8)[0]>>32
+                if symbol>=length//24 or symbol in owners:
+                    return False
+    return owned==set(groups) and _pair_machine_elf(sections,symbols,read,proof)
 
 
 def physical_elf(path,proof,*,executable=False):
@@ -350,7 +547,9 @@ def physical_elf(path,proof,*,executable=False):
                     executable_entry=True
             return executable_entry
         if proof.get("emptyObject") is True:
-            return not {"inlineConstants","inlineConstantsVerified"}.intersection(proof) and empty_elf(stream,h,size)
+            constants={"inlineConstants","inlineConstantsVerified","privateMasks","privateMasksVerified",
+                       "inlineTags","inlineTagsVerified"}
+            return not constants.intersection(proof) and checked_pair_evidence(proof) and empty_elf(stream,h,size)
         stream.seek(struct.unpack_from("<Q",h,40)[0])
         text=0
         symbols=False
@@ -394,9 +593,9 @@ def checked_evidence(policy,s,diag,dep,source,obj):
     if type(unused) is not int or unused<0:
         return False
     if unused:
-        for source,physical in (("enumComparisonChecks","enumLowirComparisons"),("enumParameterChecks","enumAbiParameterChecks")):
-            if (type(s.get(source)) is not int or type(s.get(physical)) is not int or
-                    s[physical]<0 or s[source]!=s[physical]+unused):
+        for semantic,physical in (("enumComparisonChecks","enumLowirComparisons"),("enumParameterChecks","enumAbiParameterChecks")):
+            if (type(s.get(semantic)) is not int or type(s.get(physical)) is not int or
+                    s[physical]<0 or s[semantic]!=s[physical]+unused):
                 return False
     empty=("emptyTranslationUnit","emptyLowIR","emptyObject")
     if any(k in s for k in empty):
