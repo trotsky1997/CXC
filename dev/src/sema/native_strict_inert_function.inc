@@ -4,7 +4,7 @@
     bool inert_function_template(const TemplateDecl& t,const Scope* owner) {
         if(summaries_||unexpected_enrolled_||expected_provider_witness_||allocation_role_||analyzer_.c_source()||
            !owner||owner->kind!=ScopeKind::Namespace||!t.declaration||t.declaration->kind!=DeclKind::Function||
-           !t.parameters||!t.parameters->parameters.size||t.parameters->parameters.size>2)return false;
+           !t.parameters||!t.parameters->parameters.size||t.parameters->parameters.size>3)return false;
         const auto& d=static_cast<const FunctionDecl&>(*t.declaration);
         const auto* b=d.declared;
         const auto* f=function(b);
@@ -25,6 +25,7 @@
         if(!h||h->count!=t.parameters->parameters.size||h->trailing_pack!=h->count||!h->parameters||f->templ->trailing_result||
            f->templ->definition_type||!scope||scope->parent!=owner||!f->scope||
            f->scope->kind!=ScopeKind::Function||f->scope->entity!=f||f->scope->parent!=scope)return false;
+        if(h->count==3)return !extent_readers_.empty()&&extent_access(t,d,f,h);
         if(extent)return extent_comparison(t,d,f,h);
         if(h->count==2&&t.parameters->parameters[0]&&
            t.parameters->parameters[0]->kind==TemplateParameterKind::ConstrainedType) {
@@ -86,7 +87,7 @@
             default_probes_.contains(f->primary)||default_probes_.contains(PatternOf(f)));
     }
     bool inert_function_demand(const FunctionEntity* f) const {
-        return range_.selected(f)||invocation_demand(f)||default_observer_demand(f)||(!inert_functions_.empty()&&(inert_functions_.contains(f)||
+        return extent_access_demand(f)||range_.selected(f)||invocation_demand(f)||default_observer_demand(f)||(!inert_functions_.empty()&&(inert_functions_.contains(f)||
             inert_functions_.contains(f->primary)||inert_functions_.contains(PatternOf(f))));
     }
     bool audit_inert_functions() {
@@ -183,6 +184,9 @@
         }
         for(const auto* f:analyzer_.explicit_instantiations()) {
             if(!step(UINT32_MAX))return false;
+            if(extent_access_demand(f)) {
+                unknown(UINT32_MAX,"explicit instantiation of a declaration-only extent projection");return false;
+            }
             if(f&&default_observer_demand(f)) {
                 unknown(UINT32_MAX,"explicit instantiation of a declaration-only default probe observer");return false;
             }
@@ -254,6 +258,9 @@
         }
         if(!numeric_projections_.empty()) {
             unknown(UINT32_MAX,"unverified projection of arithmetic traits");return false;
+        }
+        if(!extent_projection_complete()) {
+            unknown(UINT32_MAX,"incomplete extent projection or missing dependent base");return false;
         }
         if(!fixed_storage_complete()) {
             unknown(UINT32_MAX,"incomplete fixed storage specialization proof");return false;

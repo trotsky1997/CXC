@@ -5,6 +5,7 @@
     struct ExtentReader {
         const Type* width;
         unsigned operations=0;
+        bool writable=false;
     };
     std::unordered_map<const ClassEntity*,ExtentReader> extent_readers_;
     struct ExtentOperands {
@@ -148,11 +149,7 @@
         auto& reader=extent_readers_.at(x.primary);
         if((reader.operations&mask)||!extent_order_body(x,*d.body.body,reader.operations&2))return false;
         reader.operations|=mask;
-        auto [it,first]=record_formations_.emplace(x.form,1u);
-        // Each declaration writes two independent references to one key.
-        // The first pair creates that key and records one repeat. The
-        // operation mask limits us to at most five pairs per record.
-        if(!first)it->second+=2;
+        if(!extent_use(x.form,f->parameters->parameters[0]->specifiers[1].name->last().location,2))return false;
         ++out_.lookup_identity_checks;
         return inert_functions_.emplace(f,InertPattern{InertRole::Comparison,x.primary}).second;
     }

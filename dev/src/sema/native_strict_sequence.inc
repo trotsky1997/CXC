@@ -25,7 +25,7 @@
         const TemplateParameterEntity* condition=nullptr;
         std::unordered_map<const ClassEntity*,unsigned> expected;
     } sequence_;
-    enum class IndexKind { Declared,Sequence,Storage };
+    enum class IndexKind { Declared,Sequence,Storage,Indexed };
     bool sequence_head(const TemplateDecl& t,const TemplateHead* h,const Scope* owner,
                        unsigned type_count,bool extent,bool test,bool pack,
                        IndexKind indices=IndexKind::Declared) {
@@ -36,7 +36,10 @@
     // exact head constraint, or prove its absence via sequence_head.
     bool sequence_parameters(const TemplateDecl& t,const TemplateHead* h,const Scope* owner,
                              unsigned type_count,bool extent,bool test,bool pack,IndexKind indices) {
-        const auto size=type_count+extent+test+pack;
+        // Indexed projections put the position before the element type.
+        const unsigned first=indices==IndexKind::Indexed?1:0;
+        if(first&&(type_count!=1||test||pack))return false;
+        const auto size=first+type_count+extent+test+pack;
         if(!size||!h||!isolated_at(owner,h->ordinal)||!h->parameters||h->count!=size||t.parameters->parameters.size!=size||
            h->trailing_pack!=size-unsigned(pack))return false;
         const auto* scope=h->parameters[0]?h->parameters[0]->owner:nullptr;
@@ -46,7 +49,7 @@
             const auto* w=t.parameters->parameters[i];
             if(!p||!w||p->owner!=scope||!p->name||(h->defaults&&h->defaults[i])||
                (h->default_values&&h->default_values[i]))return false;
-            if(i<type_count) {
+            if(i>=first&&i<first+type_count) {
                 if(!selector_type_head(w,p,scope,i,false,nullptr,nullptr))return false;
             }else if(i==2&&test) {
                 if(!selector_bool_head(w,p,scope,true,i))return false;

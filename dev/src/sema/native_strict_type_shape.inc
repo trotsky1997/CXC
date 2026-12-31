@@ -8,6 +8,7 @@
         if(summaries_||unexpected_enrolled_||expected_provider_witness_||allocation_role_||analyzer_.c_source()||
            !owner||owner->kind!=ScopeKind::Namespace||t.kind!=DeclKind::Template||!t.declaration||!t.parameters||
            t.parameters->parameters.empty()||t.parameters->parameters.size>3)return false;
+        if(t.declaration->kind==DeclKind::Class&&!extent_readers_.empty()&&extent_projection(t,owner))return true;
         if(t.declaration->kind==DeclKind::Class&&fixed_storage_declaration(t,owner))return true;
         if(t.declaration->kind==DeclKind::Alias&&fixed_storage_projection(t,owner))return true;
         if(t.declaration->kind==DeclKind::Class&&common_pair_declaration(t,owner))return true;
@@ -113,6 +114,10 @@
         const auto* c=entity->kind==EntityKind::Class?static_cast<const ClassEntity*>(entity):nullptr;
         const auto* f=c?c->templ:nullptr;
         const auto* primary=key.primary->kind==EntityKind::Class?static_cast<const ClassEntity*>(key.primary):nullptr;
+        if(extent_access_selected(key.primary)||extent_access_selected(entity))return false;
+        if(extent_projections_.contains(primary)||(f&&extent_projections_.contains(f->pattern)))return false;
+        if(!extent_bases_.empty()&&f&&extent_bases_.contains(f->specialization_location))
+            return extent_base_instance(key,c,primary);
         if(fixed_storages_.contains(primary))return fixed_storage_instance(key,c,primary);
         if(!shape_primary(primary))return !f||!shape_primary(f->pattern);
         if(integer_specializations_.contains(c))return f&&f->pattern==primary&&key.count==1&&key.arguments&&

@@ -9,7 +9,8 @@
             !invoke_selectors_.empty();
     }
     bool shape_primary(const ClassEntity* primary) const {
-        return fixed_storages_.contains(primary)||inert_shape_predicates_.contains(primary)||builtin_transforms_.contains(primary)||
+        return fixed_storages_.contains(primary)||extent_projections_.contains(primary)||
+            inert_shape_predicates_.contains(primary)||builtin_transforms_.contains(primary)||
             enum_selectors_.contains(primary)||enum_wrappers_.contains(primary)||
             common_heads_.contains(primary)||common_selectors_.contains(primary)||
             integer_maps_.contains(primary)||integer_wrappers_.contains(primary)||
