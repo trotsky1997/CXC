@@ -163,8 +163,9 @@
         return true;
     }
     bool view_instance(const SpecializationKey& key,const Entity* e,bool opaque_source) {
-        if(!writer_instance(key,e)||!decimal_instance(key,e)||!expansion_instance(key,e)||
+        if(!string_parse_key(key,e)||!writer_instance(key,e)||!decimal_instance(key,e)||!expansion_instance(key,e)||
            !rounding_instance(key,e)||!binary_instance(key,e))return false;
+        if(wide_string_view(e))return true;
         if(!views_.primary||(key.primary!=views_.primary&&e!=views_.dependent))return unit_instance(key,e,opaque_source);
         // loan_formation has consumed the exact two-argument key
         // and its request count. Do not also charge the view partial.
@@ -179,7 +180,7 @@
            f->partial||f->definition_state!=FactState::NotStarted))return false;
         if(c==views_.dependent) {
             if(key.primary!=units_.policy||key.count!=1||f->argument_count!=1||key.arguments!=f->arguments||
-               !f->dependent||f->dependent_repeats!=2+stream_extra(c)||!f->primary_arguments||views_.dependent_seen||
+               !f->dependent||f->dependent_repeats!=2u+unsigned(bool(text_owner_.primary))+stream_extra(c)+wide_string_requests(c)||!f->primary_arguments||views_.dependent_seen||
                f->specialization_location!=(c==streams_.policy[0].dependent&&streams_.policy[0].first?
                     streams_.policy[0].first:views_.default_point)||!same_type(key.arguments[0],views_.unit->type))
                 return false;

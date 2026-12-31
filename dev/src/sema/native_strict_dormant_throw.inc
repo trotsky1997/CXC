@@ -62,12 +62,23 @@
         if(!f)return true;
         const auto* ctor=throw_.constructor;
         const auto* uses=analyzer_.native_function_uses();
-        if(!uses||!ctor||!alloc_quiet(f)||f->demand_mark||ctor->used||ctor->definition_demanded||
+        const bool client=text_owner_.verified;
+        if(!uses||!ctor||ctor->used||ctor->definition_demanded||
+           (client?(f->used||f->definition_demanded||!f->demand_mark||!f->demand_node||
+                    !f->demand_node->call||f->demand_node->function!=f||f->odr_use_observations!=5||
+                    string_access_calls(f)!=1):(!alloc_quiet(f)||f->demand_mark))||
            ctor->odr_use_observations!=1||ctor->demands||ctor->last_demand||!ctor->demand_mark||
            !ctor->demand_node||!ctor->demand_node->call||ctor->demand_node->function!=ctor)return false;
-        unsigned raw=0,roots=0;
+        unsigned raw=0,roots=0,members=0,access=0;
         for(const auto& edge:*uses) {
-            if(!step(UINT32_MAX)||edge.target==f||edge.caller==ctor)return false;
+            if(!step(UINT32_MAX)||edge.caller==ctor)return false;
+            if(edge.target==f) {
+                if(!client||!edge.call)return false;
+                if(string_body(edge.caller))++members;
+                else if(string_access_observed(edge))++access;
+                else return false;
+                continue;
+            }
             if(edge.caller!=f&&edge.target!=ctor)continue;
             if(edge.caller!=f||edge.target!=ctor||!edge.call||++raw!=1)return false;
         }
@@ -75,7 +86,7 @@
             if(!step(UINT32_MAX)||n->function==f)return false;
             if(n->function==ctor&&(n!=ctor->demand_node||++roots!=1))return false;
         }
-        if(raw!=1||roots!=1)return false;
+        if(raw!=1||roots!=1||members!=4u*client||access!=unsigned(client))return false;
         out_.dormant_throw_helper=f;
         out_.dormant_throw_constructor=ctor;
         out_.lookup_identity_checks+=2;

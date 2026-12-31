@@ -7,6 +7,7 @@
 #include "sema/vtable_records.h"
 #include "syntax/ast.h"
 #include <unordered_map>
+#include <vector>
 
 namespace sema::strict_interface {
 using namespace syntax;
@@ -19,6 +20,7 @@ class Declarations {
     struct Record {
         const ClassEntity* type=nullptr;
         const FunctionEntity* create=nullptr;
+        const FunctionEntity* message=nullptr;
         const FunctionEntity* destroy=nullptr;
         const FunctionEntity* observe=nullptr;
     };
@@ -27,13 +29,13 @@ class Declarations {
     const FunctionEntity* delete_provider_=nullptr;
     const ClassEntity* deletion_root_=nullptr;
     bool deletion_observed_=false;
-    const FunctionEntity* materialized_=nullptr;
-    uint32_t demand_=UINT32_MAX;
-    bool multiple_=false;
+    // Distinct inline definitions can use different interface members
+    // under one analysis epoch. Keep each use until its owner closes.
+    std::unordered_map<const FunctionEntity*,uint32_t> materialized_;
+    std::vector<const FunctionEntity*> messages_;
     void note_demand(const FunctionEntity* f,uint32_t loc) {
         if(!invoked(f))return;
-        if(materialized_)multiple_|=materialized_!=f;
-        else {materialized_=f;demand_=loc;}
+        materialized_.emplace(f,loc);
     }
     static bool token(const DeclSpecifier& sp,TokenKind k) {
         return sp.kind==DeclSpecKind::Keyword&&sp.keyword==k&&!sp.operand;
@@ -307,7 +309,12 @@ class Declarations {
         unsigned i=owns?2:0;
         if(!access(m[i])||!construct(c,m[i+1],Text)||!construct(c,m[i+2],String)||
            !construct(c,m[i+3],Copy)||!assign(c,m[i+4])||!destructor(r,m[i+5],base,true))return false;
-        if(!owns)r.observe=base->observe;
+        if(!owns) {
+            r.observe=base->observe;
+            r.message=s.function(static_cast<const SpecialMemberDecl*>(m[i+1])->declared);
+            if(!r.message)return false;
+            messages_.push_back(r.message);
+        }
         return (!owns||observer(r,m[i+6],base,true))&&virtual_members(r);
     }
     bool simple_interface(Record& r,const ClassSpecifier& w,const Record* base) {
@@ -438,9 +445,23 @@ public:
     bool contains(const ClassEntity* c) const {return seen_.contains(c);}
     bool default_target(const ClassEntity* c,const FunctionEntity* f) const {
         const auto it=seen_.find(c);
-        return f&&it!=seen_.end()&&it->second.create==f&&f==materialized_&&!multiple_;
+        return f&&it!=seen_.end()&&it->second.create==f&&materialized_.contains(f);
     }
-    void finish(const FunctionEntity* accounted) {
+    bool parse_targets(const FunctionEntity* invalid,const FunctionEntity* range,const Scope* owner) const {
+        if(!invalid||!range||invalid==range||messages_.size()!=4||messages_[1]!=invalid||messages_[2]!=range||
+           !materialized_.contains(invalid)||!materialized_.contains(range))return false;
+        const Entity* shared=nullptr;
+        for(unsigned i=0;i<4;++i) {
+            const auto* m=messages_[i];
+            const auto* c=static_cast<const ClassEntity*>(m->owner->entity);
+            const auto p=seen_.find(c);
+            if(p==seen_.end()||p->second.message!=m||c->owner!=owner||!c->bases||c->bases->next||
+               !c->bases->base||(i&&((c->bases->base==shared)!=(i<3))))return false;
+            if(!i)shared=c->bases->base;
+        }
+        return true;
+    }
+    void finish(const FunctionEntity* accounted,const FunctionEntity* invalid,const FunctionEntity* range) {
         // Also reject materializations recorded in bodies not reached by
         // the current runtime root walk. A deferred demand is not a proof.
         if(delete_provider_&&!s.inert_new_providers_.contains(delete_provider_))
@@ -448,7 +469,10 @@ public:
         if(deletion_root_&&!deletion_observed_)
             s.unknown(UINT32_MAX,"unmatched virtual deallocation layout");
         if(later_)s.unknown(later_->definition_location-1,"out-of-line constructor lacks an independent body proof");
-        if(materialized_&&(multiple_||accounted!=materialized_))s.unknown(demand_,"member demand on declaration-only interface requires a runtime proof");
+        for(const auto& entry:materialized_) {
+            if(entry.first!=accounted&&entry.first!=invalid&&entry.first!=range)
+                s.unknown(entry.second,"member demand on declaration-only interface requires a runtime proof");
+        }
     }
     bool declaration(const ClassDecl& d,const Scope* owner) {
         if(s.summaries_||s.unexpected_enrolled_||s.expected_provider_witness_||s.allocation_role_||

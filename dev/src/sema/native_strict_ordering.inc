@@ -340,6 +340,7 @@
         budget_-=uses->size();
         std::unordered_map<const FunctionEntity*,unsigned> count;
         std::unordered_set<const FunctionEntity*> returned;
+        bool string_copy=false;
         for(const auto& edge:*uses) {
             if(!tiny_.bodies.contains(edge.target)) {
                 if(tiny_.bodies.contains(edge.caller))return false;
@@ -347,6 +348,16 @@
             }
             if(!edge.call||!edge.target->constructor)return false;
             ++count[edge.target];
+            // The return of the checked three-way string comparison binds
+            // the existing const category copy. Keep the full ODR count
+            // and require both original friend callers independently.
+            if(edge.caller&&edge.caller==string_operators_.roots[StringOperators::ThreeWay]) {
+                if(!string_operators_.finished||string_copy||!string_operator_observed(edge)||
+                   edge.expression||!tiny_.category||edge.target->owner!=tiny_.category->scope||
+                   !edge.target->implicit||!edge.target->trivial)return false;
+                string_copy=true;
+                continue;
+            }
             if(edge.caller) {
                 const auto copy=tiny_.copies.find(edge.caller);
                 if(copy==tiny_.copies.end()||copy->second!=edge.target||!returned.insert(edge.caller).second)
@@ -358,7 +369,8 @@
                 if(found==tiny_.tags.end()||found->second!=edge.target)return false;
             }
         }
-        if(returned.size()!=tiny_.copies.size()||count[tiny_.category_ctor]!=tiny_.definitions)return false;
+        if(string_copy!=bool(string_operators_.roots[StringOperators::ThreeWay])||
+           returned.size()!=tiny_.copies.size()||count[tiny_.category_ctor]!=tiny_.definitions)return false;
         for(const auto& [cls,ctor]:tiny_.tags)if(count[ctor]!=1)return false;
         for(const auto* f:tiny_.bodies) {
             if(!step(UINT32_MAX)||!f||f->odr_use_observations==UINT8_MAX||

@@ -449,8 +449,16 @@
            !trivial_transfer(c,c->move_constructor,false,false))return false;
         budget_-=uses->size();
         const auto* move=c->move_constructor;
-        if(move->odr_use_observations!=1||!move->demand_node)return false;
-        for(const auto* f:{c->copy_constructor,c->copy_assignment,c->move_assignment,c->destructor})
+        // Only the already reconciled x87 conversion may contribute a
+        // sixth reader call and a distinct, implicit lvalue copy.
+        const bool client=string_fp_.audited;
+        const auto* copy=c->copy_constructor;
+        const auto* bits=floats_.functions[2];
+        if(move->odr_use_observations!=1||!move->demand_node||!bits||
+           string_fp_calls(bits)!=unsigned(client)||string_fp_calls(copy)!=unsigned(client))return false;
+        if(client&&(!trivial_transfer(c,copy,false,true)||copy->odr_use_observations!=1||
+                    !copy->demand_node||copy->demand_node->function!=copy||!copy->demand_node->call))return false;
+        for(const auto* f:{client?nullptr:c->copy_constructor,c->copy_assignment,c->move_assignment,c->destructor})
             if(f&&(!f->implicit||!f->trivial||f->used||f->definition_demanded||f->odr_use_observations||
                    f->demand_node||f->demands||f->last_demand))return false;
         for(const auto* v:analyzer_.demanded_variables())
@@ -458,11 +466,11 @@
         // The demand lists coalesce repeated uses. Reconcile each
         // expression separately before trusting those lists.
         std::unordered_map<const FunctionEntity*,unsigned> roles;
-        bool observed[18]{},reader_node[3]{};
+        bool observed[18]{},reader_node[3]{},external_reader=false,external_copy=false;
         for(unsigned i=0;i<18;++i) {
             const auto* f=floats_.functions[i];
             if(!f||!roles.emplace(f,i).second||f->definition_demanded||f->used||
-               f->odr_use_observations!=(i<3?5u:0u)||bool(f->demand_node)!=(i<3))return false;
+               f->odr_use_observations!=(i<3?5u+unsigned(i==2&&client):0u)||bool(f->demand_node)!=(i<3))return false;
             if(i<3) {
                 if(f->demands||f->last_demand)return false;
             }else {
@@ -478,7 +486,12 @@
             if(!target)return false;
             auto row=roles.find(edge.caller);
             if(row==roles.end()) {
-                if(roles.contains(target)||target->owner==c->scope||edge.caller==move)return false;
+                if(edge.caller==move||(copy&&edge.caller==copy))return false;
+                if(client&&(target==bits||target==copy)) {
+                    auto& hit=target==bits?external_reader:external_copy;
+                    if(hit||!string_fp_observed(edge))return false;
+                    hit=true;
+                }else if(roles.contains(target)||target->owner==c->scope)return false;
                 continue;
             }
             const unsigned i=row->second;
@@ -494,11 +507,16 @@
             observed[slot]=true;
         }
         for(bool hit:observed)if(!hit)return false;
-        for(bool hit:reader_node)if(!hit)return false;
-        bool moved=false,copied=false;
+        if(external_reader!=client||external_copy!=client)return false;
+        bool moved=false,copied=false,root_reader=false;
         for(const auto* n=graph_.root_demands;n;n=n->next) {
-            if(!step(UINT32_MAX)||!n->function||roles.contains(n->function))return false;
-            if(n->function==move) {
+            if(!step(UINT32_MAX)||!n->function)return false;
+            if(client&&n->function==bits) {
+                if(!n->call||root_reader)return false;
+                root_reader=true;
+                if(n==bits->demand_node)reader_node[2]=true;
+            }else if(roles.contains(n->function))return false;
+            else if(n->function==move) {
                 if(moved||!n->call||n!=move->demand_node)return false;
                 moved=true;
             }else if(n->function==floats_.copy) {
@@ -506,9 +524,11 @@
                 copied=true;
             }else if(n->function->owner==c->scope)return false;
         }
-        if(!moved||!copied||!view_projected_.insert(move).second)return false;
+        for(bool hit:reader_node)if(!hit)return false;
+        if(root_reader!=client||!moved||!copied||!view_projected_.insert(move).second)return false;
         for(const auto* f:floats_.functions)out_.dormant_float_functions.push_back(f);
         out_.dormant_float_functions.push_back(move);
-        out_.dormant_float_edges=18;
+        if(client)out_.dormant_float_functions.push_back(copy);
+        out_.dormant_float_edges=18+unsigned(external_reader)+unsigned(external_copy);
         return true;
     }

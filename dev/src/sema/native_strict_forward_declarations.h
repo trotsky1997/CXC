@@ -240,6 +240,17 @@ public:
            !primary->templ||!primary->templ->head||primary->templ->head->count!=1)return false;
         return declarations_.erase(primary)==1;
     }
+    // A second declaration of the same alias can name the owning
+    // specialization after it is complete. Its outer and allocator
+    // requests belong to the owner, not the declaration-only ledger.
+    bool owner_alias(const AliasDecl& d,const Scope* scope,const Type* argument,const ClassEntity* policy) {
+        const auto* id=s.invocation_name(d.type);
+        if(!id||!d.declared||!d.declared->entity||!policy||!s.invoke_component(id->last(),3))return false;
+        const auto& a=id->last().arguments[1];
+        const auto* n=a.type?s.invocation_name(a.type):nullptr;
+        return !a.pack&&!a.expression&&n&&formation(n,argument,scope,d,1)==policy&&
+            narrow_==policy&&aliases_.emplace(d.declared->entity,d.declared).second;
+    }
     bool policy_alias(const AliasDecl& d,const Scope* owner) {
         if(!active()||d.attributes||!d.name||!owner||owner->kind!=ScopeKind::Namespace)return false;
         const auto* b=d.declared;

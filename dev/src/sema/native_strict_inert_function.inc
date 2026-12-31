@@ -265,6 +265,8 @@
             if(!projection_instance(key,entity)||!callable_instance(key,entity)||!algorithm_specialization(key,entity)){valid_loan=false;return false;}
             if(access_demand(key.primary)||access_demand(entity)){valid_loan=false;return false;}
             if(opt_.primary&&opt_specialization(key,entity)){valid_optional=false;return false;}
+            if(!wide_string_instance(key,entity)){valid_forward=false;return false;}
+            if(!string_instance(key,entity)){valid_forward=false;return false;}
             if(!alloc_instance(key,entity)){valid_allocator=false;return false;}
             if(slot_specialization(key,entity)){valid_slot=false;return false;}
             bool opaque_source=false;

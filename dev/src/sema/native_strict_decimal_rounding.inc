@@ -168,7 +168,15 @@
         if(!n||n->components.size!=1||n->global||n->typename_keyword||n->dependent_qualifier||
            !invoke_component(n->last(),1)||n->last().identifier!=decimal_.primary->name||
            !element_lookup(env.f->scope,decimal_.primary->owner,decimal_.primary->name,n->location)||
-           !decimal_metadata(c)||!decimal_form(c))return false;
+           !decimal_metadata(c))return false;
+        // The fixed first parameter of compare is copied verbatim from
+        // the primary signature. Only the dependent parameter is formed
+        // again by substitution. Both local sample declarations below
+        // still issue a real request when each body is instantiated.
+        if(sample&&env.concrete()) {
+            if(!rounding_.sample||c!=rounding_.sample||!rounding_.compare||
+               !same_type(t,rounding_.compare->type->params[0]))return false;
+        }else if(!decimal_form(c))return false;
         const auto& arg=n->last().arguments[0];
         const auto* value=c->templ->arguments[0];
         if(sample) {

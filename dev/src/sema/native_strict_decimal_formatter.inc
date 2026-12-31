@@ -174,7 +174,7 @@
     }
 #include "sema/native_strict_decimal_representation.inc"
     bool formatter_key(const SpecializationKey& key,const Entity* e) {
-        if(!render_specialization(key,e))return false;
+        if(!string_fp_key(key,e)||!render_specialization(key,e))return false;
         if(!formatting_.primary||key.primary!=formatting_.primary)return true;
         for(auto& entry:formatting_.entries) {
             if(!entry.instance||e!=entry.instance)continue;

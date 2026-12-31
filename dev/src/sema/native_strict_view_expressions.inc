@@ -24,15 +24,20 @@
         if(id==views_.count->name)return VA::Size;
         return VA::Bad;
     }
-    VA view_policy_call(const Name* n,const VA* args,unsigned count) {
+    VA view_policy_call(const ViewFrame& frame,const Name* n,const VA* args,unsigned count) {
         if(!n||n->components.size!=2||n->global||n->typename_keyword||
            !invoke_component(n->components[0],0)||n->components[0].identifier!=views_.policy_name||
            !invoke_component(n->last(),0))return VA::Bad;
         const auto* name=n->last().identifier;
-        if(name==units_.methods[3]->name&&count==3&&args[0]==VA::Pointer&&args[1]==VA::Size&&args[2]==VA::Ref)
+        if(name==units_.methods[3]->name&&count==3&&args[0]==VA::Pointer&&args[1]==VA::Size&&args[2]==VA::Ref) {
+            view_edges_[frame.fn].push_back({units_.methods[3],ViewOp::Policy});
             return VA::Pointer;
+        }
         if((name==units_.methods[0]->name||name==units_.methods[1]->name)&&count==2&&args[0]==VA::Ref&&
-           (args[1]==VA::Ref||args[1]==VA::Unit))return VA::Bool;
+           (args[1]==VA::Ref||args[1]==VA::Unit)) {
+            view_edges_[frame.fn].push_back({units_.methods[name==units_.methods[0]->name?0:1],ViewOp::Policy});
+            return VA::Bool;
+        }
         return VA::Bad;
     }
     VA view_call(ViewFrame& frame,const CallExpr& call,unsigned level) {
@@ -53,7 +58,7 @@
         }else {
             if(callee->kind!=ExprKind::Id)return VA::Bad;
             n=expected_id(callee);
-            if(n&&n->components.size==2)return view_policy_call(n,args,count);
+            if(n&&n->components.size==2)return view_policy_call(frame,n,args,count);
         }
         if(!plain_name(n)||n->qualified()||!n->last().identifier||n->typename_keyword)return VA::Bad;
         const auto* name=n->last().identifier;
@@ -81,7 +86,13 @@
                 match=f;
             }
         }
-        if(match)view_edges_[frame.fn].push_back({match});
+        if(match) {
+            for(unsigned i=0;i<count;++i)
+                if(args[i]==VA::View&&view_type(match->type->params[i])==VA::View&&
+                   frame.local(view_id(call.arguments[i])))
+                    view_edges_[frame.fn].push_back({nullptr,ViewOp::Copy});
+            view_edges_[frame.fn].push_back({match});
+        }
         return match?view_type(match->type->element):VA::Bad;
     }
     VA view_expr(ViewFrame& frame,const Expr* e,unsigned level) {

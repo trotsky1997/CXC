@@ -171,7 +171,7 @@
         if(!p.concrete[slot]) {
             const bool earlier=forwards_.explicit_policy(c)||
                 (!role&&p.primary==units_.policy&&units_.roles[slot].written)||
-                (role&&alloc_.concrete==c);
+                (role&&(alloc_.concrete==c||text_owner_.allocator==c));
             // Substitution has no source token. A preceding explicit use,
             // by contrast, must retain its own checked first position.
             if((f->specialization_location!=0)!=earlier)return false;

@@ -1468,11 +1468,33 @@ def checked_scalar_projections(s):
     return tuple(s[k] for k in fields) in ((4,4),(5,5))
 
 
+def checked_string_declarations(s):
+    fields=("dormantStringFunctions","dormantStringLimits","dormantStringEdges",
+            "dormantStringIncoming","dormantStringRoots","dormantStringAbsent")
+    keys={k for k in s if k.startswith("dormantString")}
+    if not keys:
+        return s.get("dormantFloatFunctions")!=20
+    if keys!=set(fields) or "emptyTranslationUnit" in s or any(type(s[k]) is not int for k in fields):
+        return False
+    return (tuple(s[k] for k in fields)==(150,2,325,273,24,152) and
+            s.get("dormantFloatFunctions")==20 and checked_float_predicates(s) and
+            checked_decimal_methods(s) and s.get("dormantDecimalMethods",0)>=100 and
+            checked_view_methods(s) and s.get("dormantViewMethods",0)>=37 and
+            checked_throw_declarations(s) and s["dormantThrowHelpers"]==1 and
+            checked_inline_storage(s) and s.get("inlineStorageClasses",0)>=2)
+
+
 def checked_float_predicates(s):
     fields=("dormantFloatFunctions","dormantFloatEdges","dormantFloatAbsent")
     keys={k for k in s if k.startswith("dormantFloat")}
-    return not keys or (keys==set(fields) and "emptyTranslationUnit" not in s and
-                        all(type(s[k]) is int for k in fields) and tuple(s[k] for k in fields)==(19,18,19))
+    if not keys:
+        return True
+    if keys!=set(fields) or "emptyTranslationUnit" in s or any(type(s[k]) is not int for k in fields):
+        return False
+    counts=tuple(s[k] for k in fields)
+    return counts==(19,18,19) or (counts==(20,20,20) and checked_decimal_methods(s) and
+                                  checked_view_methods(s) and s.get("dormantDecimalMethods",0)>=47 and
+                                  s.get("dormantViewMethods",0)>=9)
 
 
 def checked_exception_handles(s):
@@ -1513,7 +1535,7 @@ def checked_evidence(policy,s,diag,dep,source,obj):
     if (not checked_constant_bodies(s) or not checked_empty_storage(s) or not checked_inline_storage(s)
             or not checked_unused_terminators(s) or not checked_exception_handles(s) or
             not checked_shared_declarations(s) or not checked_throw_declarations(s) or
-            not checked_scalar_projections(s) or
+            not checked_scalar_projections(s) or not checked_string_declarations(s) or
             not checked_unique_declarations(s) or not checked_float_predicates(s) or
             not checked_view_methods(s) or not checked_decimal_methods(s) or not checked_borrowed_table(s)):
         return False

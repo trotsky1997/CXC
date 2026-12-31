@@ -35,9 +35,6 @@ namespace sema {
 // contexts. Inspect Analyzer::specialize's actual cache once, charging
 // its entire capacity to the same per-unit Strict work budget.
 struct NativeStrictTemplateAudit {
-    static uint32_t default_point(const Analyzer& a,const TemplateHead* h,unsigned i) {
-        return a.added_default_ordinal(h,i);
-    }
     // Inspect precisely the type the parser recorded before the parameter's
     // own declaration. Do not re-run lookup or instantiate a default here.
     static const ClassEntity* default_class(Analyzer& a,const TemplateHead* h,unsigned i) {
@@ -50,6 +47,9 @@ struct NativeStrictTemplateAudit {
     static bool paired_characters(Analyzer& a,const ClassEntity* cls) {
         return a.existing_unary_class_specialization(cls,a.types_.fundamental(FundamentalType::Char))&&
                a.existing_unary_class_specialization(cls,a.types_.fundamental(FundamentalType::WcharT));
+    }
+    static uint32_t default_point(const Analyzer& a,const TemplateHead* h,unsigned i) {
+        return a.added_default_ordinal(h,i);
     }
     // A read of the actual allocation lookup cache, never a new query.
     static const Type* new_alignment(const Analyzer& a) {return a.alignment_type_;}
@@ -878,7 +878,7 @@ class Check {
         bool declaration_only=false,interface_type=false;
         const auto blocked=[&](const ClassEntity* c) {
             interface_type=projection_class(c)||callable_class(c)||interfaces_.contains(c)||forwards_.contains(c)||unit_family_class(c)||view_family(c)||borrowed_family(c)||
-                (c&&(c==emit_.digits||c==emit_.record||c==decimal_.primary||c==floats_.extended||c==mb_.record||stream_class(c)||
+                (c&&(c==emit_.digits||c==emit_.record||c==decimal_.primary||c==floats_.extended||c==mb_.record||stream_class(c)||string_class(c)||
                      (formatting_.primary&&c->templ&&c->templ->pattern==formatting_.primary)||
                      (decimal_.primary&&c->templ&&c->templ->pattern==decimal_.primary)));
             declaration_only=type_tags_.contains(c)||iterator_traits_.contains(c)||
@@ -925,7 +925,9 @@ class Check {
     }
     void check_inert_demands() {
         if(!throw_finish())unknown(UINT32_MAX,"unaccounted exception construction or throw helper use");
-        interfaces_.finish(out_.dormant_throw_constructor);
+        if(!string_prepare()) {
+            unknown(UINT32_MAX,"unproved string policy declarations");return;
+        }
         if(!rounding_prepare()) {
             unknown(UINT32_MAX,"unproved selected decimal rounding algorithms");return;
         }
@@ -934,12 +936,19 @@ class Check {
            !audit_dormant_text()||!audit_dormant_new())return;
         forwards_.finish();
         if(!multibyte_finish())unknown(UINT32_MAX,"unproved multibyte state definition or demand");
+        if(!string_operator_finish())unknown(UINT32_MAX,"unproved owning string operator family");
+        if(!string_parse_finish())unknown(UINT32_MAX,"unproved numeric string parser");
+        interfaces_.finish(out_.dormant_throw_constructor,parsing_.finished?parsing_.invalid:nullptr,
+                           parsing_.finished?parsing_.range:nullptr);
+        if(!wide_string_finish())unknown(UINT32_MAX,"incomplete code unit string aliases");
+        if(!string_fp_finish()||!string_access_finish())unknown(UINT32_MAX,"unproved string conversion demand");
         if(!float_finish())unknown(UINT32_MAX,"unproved floating classifier or demand");
         if(!binary_finish())unknown(UINT32_MAX,"unaccounted dependent floating representation");
         if(!rounding_finish())unknown(UINT32_MAX,"unproved decimal rounding demand");
         if(!expansion_finish())unknown(UINT32_MAX,"unproved decimal expansion demand");
         if(!render_finish())unknown(UINT32_MAX,"unaccounted decimal conversion caller");
         if(!decimal_finish())unknown(UINT32_MAX,"unaccounted decimal specialization or demand");
+        if(!string_finish())unknown(UINT32_MAX,"incomplete owning string declarations or use");
         if(!view_finish())unknown(UINT32_MAX,"incomplete or demanded view formation");
         if(!stream_forward_complete())unknown(UINT32_MAX,"incomplete stream alias or policy specialization");
         if(!unit_finish())unknown(UINT32_MAX,"incomplete or demanded character-policy template family");
@@ -957,6 +966,9 @@ class Check {
                 // Only a direct projection with independently reconciled
                 // pre-deduplication uses may consume a root demand here.
                 if(root&&node->call&&f==out_.dormant_throw_constructor&&node==f->demand_node) {
+                    node=node->next;continue;
+                }
+                if(root&&node->call&&text_owner_.closed&&text_owner_.roots.contains(f)) {
                     node=node->next;continue;
                 }
                 if(root&&node->call&&view_projected_.contains(f)){node=node->next;continue;}
@@ -1577,7 +1589,6 @@ class Check {
 #include "sema/native_strict_multibyte.inc"
 #include "sema/native_strict_stream_position.inc"
 #include "sema/native_strict_code_units.inc"
-#include "sema/native_strict_stream_forward.inc"
 #include "sema/native_strict_view_forms.inc"
 #include "sema/native_strict_view_realization.inc"
 #include "sema/native_strict_view_writer.inc"
@@ -1588,6 +1599,17 @@ class Check {
 #include "sema/native_strict_decimal_rounding.inc"
 #include "sema/native_strict_decimal_binary.inc"
 #include "sema/native_strict_float_predicates.inc"
+#include "sema/native_strict_stream_forward.inc"
+#include "sema/native_strict_string_plan.inc"
+#include "sema/native_strict_string_members.inc"
+#include "sema/native_strict_string_fields.inc"
+#include "sema/native_strict_string_owner.inc"
+#include "sema/native_strict_wide_string.inc"
+#include "sema/native_strict_string_graph.inc"
+#include "sema/native_strict_decimal_client.inc"
+#include "sema/native_strict_string_access.inc"
+#include "sema/native_strict_string_operators.inc"
+#include "sema/native_strict_string_parse.inc"
 #include "sema/native_strict_dormant_search.inc"
 #include "sema/native_strict_exception_handle.inc"
 #include "sema/native_strict_shared_count.inc"
@@ -3520,7 +3542,8 @@ class Check {
                 break;
             }
             case DeclKind::Class:
-                if(!sc_declaration(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                if(!string_access_decl(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                   !sc_declaration(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !exception_record(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !slot_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !emit_record(static_cast<const ClassDecl&>(*d),item.lexical)&&
@@ -3580,6 +3603,9 @@ class Check {
                    dormant_search(f,entity,item.lexical)||dormant_text(f,entity,item.lexical)||
                    dormant_predicate(f,entity,item.lexical)||table_lookup(f,entity,item.lexical)||
                    dormant_new(f,entity,item.lexical)||view_projection(f,entity,item.lexical)||
+                   string_operator_root(f,entity,item.lexical)||
+                   string_parse_root(f,entity,item.lexical)||
+                   string_fp_root(f,entity,item.lexical)||string_access_root(f,entity,item.lexical)||
                    float_function(f,entity,item.lexical)||
                    rounding_root(f,entity,item.lexical)||
                    expansion_root(f,entity,item.lexical)||
@@ -3654,6 +3680,10 @@ class Check {
                     !alloc_declaration(td,item.lexical)&&
                     !opt_declaration(td,item.lexical)&&
                     !element_declaration(td,item.lexical)&&
+                    !string_operator_template(td,item.lexical)&&
+                    !string_parse_template(td,item.lexical)&&
+                    !wide_string_template(td,item.lexical)&&
+                    !string_template(td,item.lexical)&&
                     !stream_template(td,item.lexical)&&
                     !forwards_.declaration(td,item.lexical)&&
                     !unit_template(td,item.lexical)&&
@@ -3685,7 +3715,8 @@ class Check {
                     if(!sequence_concrete_alias(a,item.lexical)&&
                        !formatter_alias(a,item.lexical)&&
                        !decimal_alias(a,item.lexical)&&
-                       !stream_alias(a,item.lexical)&&!view_alias(a,item.lexical)&&!forwards_.policy_alias(a,item.lexical)&&!new_type_alias(a,item.lexical)&&
+                       !wide_string_alias(a,item.lexical)&&
+                       !string_alias(a,item.lexical)&&!stream_alias(a,item.lexical)&&!view_alias(a,item.lexical)&&!forwards_.policy_alias(a,item.lexical)&&!new_type_alias(a,item.lexical)&&
                        !alloc_alias(a,item.lexical)&&
                        !type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)&&
                        !expected_provider_declaration_alias(a,item.lexical))type_alias(a.declared,d->location);
@@ -3995,6 +4026,7 @@ public:
         prepare_grouped_caller_runtime();
         if(!audit_table())
             unknown(UINT32_MAX,"external table access has no closed dormant lookup proof");
+        if(!string_graph())unknown(UINT32_MAX,"unmatched owning string body graph");
         if(!prepare_inline_closure())
             unknown(UINT32_MAX,"inline storage has an external, unbounded or unresolved demand");
         if(!prepare_view_closure())

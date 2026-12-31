@@ -188,7 +188,8 @@
         std::unordered_map<const FunctionEntity*,unsigned> counts;
         for(const auto& use:*uses) {
             if(!inline_closure_.contains(use.target))continue;
-            if(!use.call||!use.caller||!inline_closure_.contains(use.caller))return false;
+            if(!use.call||!use.caller||(!inline_closure_.contains(use.caller)&&!string_body(use.caller)&&
+               !string_access_observed(use)))return false;
             ++counts[use.target];
         }
         for(const auto* f:pending) {

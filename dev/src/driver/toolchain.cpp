@@ -2732,6 +2732,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<const sema::FunctionEntity*> dormant_predicates;
             std::vector<const sema::FunctionEntity*> dormant_searches;
             std::vector<const sema::FunctionEntity*> dormant_scalar;
+            std::vector<const sema::FunctionEntity*> dormant_strings;
+            std::vector<const sema::VariableEntity*> dormant_string_limits;
             std::vector<const sema::FunctionEntity*> dormant_floats;
             std::vector<const sema::FunctionEntity*> dormant_exceptions,dormant_unique,dormant_shared;
             const sema::FunctionEntity *dormant_throw=nullptr,*throw_ctor=nullptr;
@@ -3344,6 +3346,13 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->dormant_search_edges+=result.dormant_search_edges;
                 dormant_scalar=std::move(result.dormant_scalar_projections);
                 strict->dormant_scalar_projections+=dormant_scalar.size();
+                dormant_strings=std::move(result.dormant_string_functions);
+                dormant_string_limits=std::move(result.dormant_string_limits);
+                strict->dormant_string_functions+=dormant_strings.size();
+                strict->dormant_string_limits+=dormant_string_limits.size();
+                strict->dormant_string_edges+=result.dormant_string_edges;
+                strict->dormant_string_incoming+=result.dormant_string_incoming;
+                strict->dormant_string_roots+=result.dormant_string_roots;
                 dormant_floats=std::move(result.dormant_float_functions);
                 strict->dormant_float_functions+=dormant_floats.size();
                 strict->dormant_float_edges+=result.dormant_float_edges;
@@ -3638,10 +3647,13 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->dormant_scalar_absent+=unique.size();
             }
             if(strict&&!dormant_floats.empty()) {
-                // Three readers, fifteen predicates and one implicit move.
-                // Two further calls go to the external byte-copy service.
+                // Three readers, fifteen predicates and an implicit move.
+                // The closed string conversion adds one reader edge and
+                // one implicit copy. Both forms have two external copies.
                 std::unordered_set<const sema::FunctionEntity*> unique;
-                bool closed=dormant_floats.size()==19&&strict->dormant_float_edges==18&&
+                const bool client=dormant_floats.size()==20&&strict->dormant_float_edges==20&&
+                    dormant_decimal_methods.size()>=47&&dormant_view_methods.size()>=9;
+                bool closed=(client||(dormant_floats.size()==19&&strict->dormant_float_edges==18))&&
                     !invocation.strict_program&&!invocation.ownership&&!invocation.provisional_runtime&&
                     !provider&&!importer&&!program_unit&&!program_sites&&!expected_collection;
                 unsigned incoming=0;
@@ -3652,15 +3664,45 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     if(f)incoming+=f->odr_use_observations;
                 }
                 for(const auto& definition:emitted)if(unique.count(definition.entity))closed=false;
+                if(client) {
+                    for(const auto* f:dormant_decimal_methods)if(unique.contains(f))closed=false;
+                    for(const auto* f:dormant_view_methods)if(unique.contains(f))closed=false;
+                }
                 if(!closed||incoming+2!=strict->dormant_float_edges) {
                     strict->findings.push_back({"CXN0001","floating classifier requires a closed non-emitted unit",path,0,0,true});
                     return strict_result(invocation,*strict);
                 }
                 strict->dormant_float_absent+=unique.size();
             }
+            if(strict&&(!dormant_strings.empty()||!dormant_string_limits.empty())) {
+                // 127 members, one implicit destructor, one allocator
+                // constructor, 19 operators/templates and two exceptions.
+                bool closed=dormant_strings.size()==150&&dormant_string_limits.size()==2&&
+                    dormant_string_limits.front()!=dormant_string_limits.back()&&dormant_throw&&throw_ctor&&
+                    dormant_floats.size()==20&&dormant_decimal_methods.size()>=100&&
+                    dormant_view_methods.size()>=37&&!inline_owners.empty()&&
+                    !invocation.strict_program&&!invocation.ownership&&!invocation.provisional_runtime&&
+                    !provider&&!importer&&!program_unit&&!program_sites&&!expected_collection;
+                std::unordered_set<const sema::FunctionEntity*> unique;
+                for(const auto* f:dormant_strings)
+                    if(!f||f->used||!unique.insert(f).second||f==dormant_throw||f==throw_ctor||
+                       lowering.has_function_entry(f)||lowering.existing_function_symbol(f)!=lowir::kNoId)closed=false;
+                for(const auto* v:dormant_string_limits)
+                    if(!v||!v->is_static||!v->is_constexpr||
+                       lowering.existing_variable_symbol(v)!=lowir::kNoId)closed=false;
+                for(const auto& def:emitted)if(unique.contains(def.entity))closed=false;
+                for(const auto* family:{&dormant_decimal_methods,&dormant_view_methods,&dormant_floats,&inline_owners})
+                    for(const auto* f:*family)if(unique.contains(f))closed=false;
+                if(!closed) {
+                    strict->findings.push_back({"CXN0001","owning string declarations have overlapping or emitted entities",path,0,0,true});
+                    return strict_result(invocation,*strict);
+                }
+                strict->dormant_string_absent+=unique.size()+dormant_string_limits.size();
+            }
             if(strict&&(dormant_throw||throw_ctor)) {
                 bool closed=dormant_throw&&throw_ctor&&dormant_throw!=throw_ctor&&
-                    !dormant_throw->odr_use_observations&&throw_ctor->odr_use_observations==1&&
+                    dormant_throw->odr_use_observations==(dormant_strings.empty()?0u:5u)&&
+                    throw_ctor->odr_use_observations==1&&
                     !invocation.strict_program&&!invocation.ownership&&!invocation.provisional_runtime&&
                     !provider&&!importer&&!program_unit&&!program_sites&&!expected_collection;
                 for(const auto* f:{dormant_throw,throw_ctor})

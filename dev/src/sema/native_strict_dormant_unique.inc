@@ -146,10 +146,12 @@
         const auto* entry=graph_.names.find(ns,name->last().identifier);
         if(!entry||entry->type||entry->tag||!entry->functions||entry->value!=entry->functions->binding)return false;
         // using-declarations import overloads visible at this point. The
-        // only additional candidate is the independently checked, earlier
-        // handle exchange, never a later overload or an arbitrary peer.
+        // additional candidates are independently checked, earlier
+        // handle and string exchanges. Later overloads are invisible.
         const auto* earlier=exc_.fn[EH::Swap];
         const bool handle=earlier&&earlier->owner==alloc_.api&&earlier->name==name->last().identifier;
+        const auto* swap=string_operators_.roots[StringOperators::Swap];
+        const bool text=swap&&swap->owner==alloc_.api&&swap->name==name->last().identifier;
         unsigned roles=0;
         for(auto* x=entry->functions;x;x=x->next) {
             const auto* b=x->binding;
@@ -162,6 +164,11 @@
                 roles|=16;
                 continue;
             }
+            if(text&&f==swap) {
+                if(roles&32)return false;
+                roles|=32;
+                continue;
+            }
             if(it==inert_functions_.end()||!it->second.exchange())return false;
             auto role=it->second.role;
             unsigned bit=role==InertRole::PointerExchange?1u:role==InertRole::MoveExchange?2u:
@@ -169,7 +176,7 @@
             if(!bit||(roles&bit)||f->owner!=(bit<4?alloc_.api:allocator_rt()))return false;
             roles|=bit;
         }
-        if(roles!=(handle?31u:15u))return false;
+        if(roles!=((handle?31u:15u)|(text?32u:0u)))return false;
         up_.adl=name->last().identifier;
         up_.condition=c;
         return up_.members.insert(c).second;

@@ -7,7 +7,7 @@
     ViewSet view_instances_,view_projected_;
     const ClassEntity* view_complete_=nullptr;
     std::unordered_map<const FunctionEntity*,const FunctionEntity*> view_roots_;
-    enum class ViewOp { Direct,Trap,Move,Assign,Exact };
+    enum class ViewOp { Direct,Trap,Copy,Move,Assign,Exact,Policy };
     struct ViewEdge {
         const FunctionEntity* pattern=nullptr;
         ViewOp op=ViewOp::Direct;
@@ -243,13 +243,23 @@
     bool view_transfer(const FunctionEntity* f,bool assignment,bool copy=false) {
         return trivial_transfer(view_complete_,f,assignment,copy)&&view_instances_.insert(f).second;
     }
-    bool view_match(const ViewEdge& e,const FunctionEntity* target) const {
+    bool view_match(const ViewEdge& e,const FunctionEntity* target) {
         switch(e.op) {
         case ViewOp::Exact:return target==e.pattern&&view_instances_.contains(target);
         case ViewOp::Trap:
             return target->builtin==BuiltinFunction::Trap&&target->type&&
                 target->type->kind==TypeKind::Function&&!target->type->param_count&&
                 !target->type->variadic&&target->type->element&&IsVoid(target->type->element);
+        case ViewOp::Policy: {
+            // Resolve only the previously checked inherited policy binding.
+            if(!e.pattern||!units_.narrow||!units_.narrow->bases||
+               !deferred_byte_operations_.contains(target))return false;
+            const auto* base=static_cast<const ClassEntity*>(units_.narrow->bases->base);
+            if(!base||target->owner!=base->scope||target->name!=e.pattern->name)return false;
+            const auto* binding=graph_.names.find(base->scope,e.pattern->name);
+            return binding&&function(binding->value)==target;
+        }
+        case ViewOp::Copy:return target==view_complete_->copy_constructor;
         case ViewOp::Move:return target==view_complete_->move_constructor;
         case ViewOp::Assign:return target==view_complete_->move_assignment;
         case ViewOp::Direct:
@@ -271,7 +281,7 @@
     bool prepare_view_closure() {
         const auto* c=views_.entries[0].instance;
         if(!c||!c->complete)return view_roots_.empty()&&view_inputs_.empty();
-        if(!views_.pattern||!units_.narrow||view_roots_.empty()||!view_record(c))return false;
+        if(!views_.pattern||!units_.narrow||(view_roots_.empty()&&!string_fp_.emit[0]&&!text_owner_.verified)||!view_record(c))return false;
         for(const auto& item:view_inputs_) {
             const auto* f=item.first;
             if(!f||item.second.empty()||!f->odr_use_observations||f->odr_use_observations==UINT8_MAX||
@@ -302,6 +312,14 @@
             const auto* src=edge.caller;
             const auto* dst=edge.target;
             if(!dst||view_roots_.contains(dst))return false;
+            // A selected formatter is an inline member, so its emit
+            // demand belongs to that member instead of the TU root.
+            if(string_fp_emit(edge)||string_view_edge(edge)) {
+                if(!view_instances_.contains(dst))return false;
+                pending.push_back(dst);
+                ++incoming[dst];
+                continue;
+            }
             const auto entry=view_roots_.find(src);
             if(entry==view_roots_.end()&&!view_instances_.contains(src)) {
                 if(dst->owner==c->scope||view_instances_.contains(dst))return false;

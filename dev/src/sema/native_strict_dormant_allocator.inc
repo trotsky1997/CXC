@@ -732,7 +732,11 @@
         const auto* f=c?c->templ:nullptr;
         if(!alloc_class(p))return !f||!alloc_class(f->pattern);
         if(!f||f->pattern!=p||f->arguments!=key.arguments||key.count!=1||f->argument_count!=1)return false;
-        const unsigned streams=stream_extra(c);
+        // A wide alias creates one allocator. The same key can have
+        // earlier or later hits from the six stream default arguments.
+        if(wide_string_allocator(c))
+            return f->dependent_repeats!=UINT8_MAX&&f->dependent_repeats==stream_extra(c);
+        const unsigned streams=stream_extra(c)+wide_string_requests(c);
         if(f->dependent_repeats==UINT8_MAX)return false;
         if(c==alloc_.concrete) {
             if(alloc_.concrete_seen||f->dependent||alloc_.requests+streams!=1u+f->dependent_repeats)return false;
@@ -801,7 +805,9 @@
             // Even an unevaluated selected type can cause a full class
             // specialization. Neither allocator method may be demanded.
             const auto* c=alloc_.concrete;
-            if(!alloc_.local_count&&(!alloc_.projected||!alloc_quiet(alloc_.concrete_default)))return false;
+            if(text_owner_.closed) {
+                if(!string_heap())return false;
+            }else if(!alloc_.local_count&&(!alloc_.projected||!alloc_quiet(alloc_.concrete_default)))return false;
             for(auto* pattern:{alloc_.allocate,alloc_.release}) {
                 const auto* e=graph_.names.find(c->scope,pattern->name);
                 const auto* row=e?e->functions:nullptr;
@@ -814,15 +820,20 @@
         }
         if(alloc_.next!=DormantAllocator::Done||!uses||!alloc_.forms.empty()||alloc_.functions.size()!=16||
            alloc_.concrete_seen!=bool(alloc_.concrete)||!alloc_.partial||!alloc_.type||!alloc_.rebind)return false;
-        unsigned calls=0;
+        unsigned calls=0,defaults=0,getters=0;
         for(const auto& u:*uses) {
             if(!step(UINT32_MAX)||alloc_related(u.caller))return false;
             if(!alloc_related(u.target))continue;
+            if(string_heap_use(u)) {
+                if(u.caller)++getters;else ++defaults;
+                continue;
+            }
             if(u.target!=alloc_.initialized||!u.call||u.caller!=alloc_.caller)return false;
             ++calls;
         }
         for(auto* f:analyzer_.explicit_instantiations())if(!step(UINT32_MAX)||alloc_related(f))return false;
         for(auto* c:analyzer_.explicit_class_instantiations())
             if(!step(UINT32_MAX)||alloc_class(c)||(c&&c->templ&&alloc_class(c->templ->pattern)))return false;
-        return calls==alloc_.local_count;
+        return calls==alloc_.local_count&&defaults==5u*text_owner_.closed&&
+            getters==unsigned(text_owner_.closed);
     }

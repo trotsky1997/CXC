@@ -202,9 +202,11 @@
         return e&&e->facts&&e->facts->entity&&e->facts->entity->kind==EntityKind::Function?
             static_cast<const FunctionEntity*>(e->facts->entity):nullptr;
     }
-    static const UnaryExpr* writer_unary(const Expr* e,TokenKind op,bool post=false) {
+    static const UnaryExpr* writer_unary(const Expr* e,TokenKind op,bool post=false,uint32_t dependence=0) {
+        // Desugaring an instantiated range marks the hidden iterator
+        // operations with the dependence of the original range object.
         if(!e||e->kind!=(post?ExprKind::Postfix:ExprKind::Unary)||!e->facts||e->facts->entity||
-           (e->facts->flags&~uint32_t(kImplicit)))return nullptr;
+           (e->facts->flags&~uint32_t(kImplicit))!=dependence)return nullptr;
         const auto* a=static_cast<const UnaryExpr*>(e);
         return a->op==op&&!a->alternative&&a->operand?a:nullptr;
     }
@@ -246,7 +248,7 @@
         return true;
     }
     bool writer_range(const RangeForStmt& loop,const Entity* source,const Entity* dst,
-                      const FunctionEntity*& first,const FunctionEntity*& last) {
+                      const FunctionEntity*& first,const FunctionEntity*& last,bool projected=false) {
         using K=TokenKind;
         using S=SearchType;
         const auto* x=loop.facts;
@@ -257,13 +259,14 @@
         const auto* begin=x->begin->declared->entity;
         const auto* end=x->end->declared->entity;
         const auto* item=writer_variable(&x->declaration);
-        const auto* increment=writer_unary(x->increment,K::OP_INC);
+        const uint32_t dependence=projected?kValueDependentUse|kDependentUse:0u;
+        const auto* increment=writer_unary(x->increment,K::OP_INC,false,dependence);
         const auto* test=expected_binary(x->condition,K::OP_NE);
         if(!test||test->alternative||!test->facts||test->facts->entity||!search_type(test->facts->type,S::Bool)||
            !writer_id(test->left,begin,true)||!writer_id(test->right,end,true)||
            !increment||!writer_id(increment->operand,begin,true)||!item||
            !expected_param_name(loop.declarator->name,item->name)||!search_type(item->type,S::PlainChar))return false;
-        const auto* load=writer_unary(x->declaration.initializer->expression,K::OP_STAR);
+        const auto* load=writer_unary(x->declaration.initializer->expression,K::OP_STAR,false,dependence);
         const auto* assign=expected_binary(search_expr(loop.body),K::OP_ASS,ExprKind::Assign);
         if(!load||!search_type(load->facts->type,S::Char)||!writer_id(load->operand,begin,true)||
            !assign||assign->alternative||!assign->facts||assign->facts->flags||assign->facts->entity||
@@ -278,7 +281,7 @@
     // Match the range-for expansion identities as well as the written
     // assignment. No conversion to a function pointer may exist.
     const FunctionEntity* writer_sink(const InitDeclarator& binding,const VariableEntity* local,
-                                     const Entity* cursor) {
+                                     const Entity* cursor,bool projected=false) {
         using K=TokenKind;
         const auto* init=binding.initializer->expression;
         if(!init->facts||init->kind!=ExprKind::Lambda||local->type->kind!=TypeKind::Class||local->type->cv||
@@ -317,7 +320,7 @@
            !expected_param_name(p->declarator->name,b->name)||!view_spelling(f->scope,p->specifiers[0],t->params[0],false)||
            !loop||loop->kind!=StmtKind::RangeFor)return nullptr;
         const FunctionEntity *first=nullptr,*last=nullptr;
-        if(!writer_range(static_cast<const RangeForStmt&>(*loop),b->entity,cursor,first,last))return nullptr;
+        if(!writer_range(static_cast<const RangeForStmt&>(*loop),b->entity,cursor,first,last,projected))return nullptr;
         auto& edges=view_inputs_[f];
         edges.push_back({first,ViewOp::Exact});
         edges.push_back({last,ViewOp::Exact});
