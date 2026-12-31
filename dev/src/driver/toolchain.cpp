@@ -2733,6 +2733,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<const sema::FunctionEntity*> dormant_searches;
             std::vector<const sema::FunctionEntity*> dormant_floats;
             std::vector<const sema::FunctionEntity*> dormant_exceptions,dormant_unique;
+            std::vector<const sema::FunctionEntity*> dormant_counts;
+            const sema::VariableEntity* dormant_count_limit=nullptr;
             std::vector<const sema::FunctionEntity*> dormant_text,dormant_text_callees;
             std::vector<const sema::VariableEntity*> dormant_text_tables;
             std::vector<const sema::FunctionEntity*> dormant_selectors;
@@ -3348,6 +3350,13 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->dormant_unique_functions+=dormant_unique.size();
                 strict->dormant_unique_formations+=result.dormant_unique_formations;
                 strict->dormant_unique_keys+=result.dormant_unique_keys;
+                dormant_counts=std::move(result.dormant_count_functions);
+                dormant_count_limit=result.dormant_count_limit;
+                strict->dormant_count_functions+=dormant_counts.size();
+                strict->dormant_count_edges+=result.dormant_count_edges;
+                strict->dormant_count_links+=result.dormant_count_links;
+                strict->dormant_count_atomics+=result.dormant_count_atomics;
+                strict->dormant_count_callbacks+=result.dormant_count_callbacks;
                 dormant_text=std::move(result.dormant_text_functions);
                 dormant_text_tables=std::move(result.dormant_text_tables);
                 dormant_text_callees=std::move(result.dormant_text_callees);
@@ -3619,6 +3628,30 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     return strict_result(invocation,*strict);
                 }
                 strict->dormant_float_absent+=unique.size();
+            }
+            if(strict&&(!dormant_counts.empty()||dormant_count_limit)) {
+                // Three of the nine sites call the trap builtin. The
+                // remaining six must still be the exact incoming ODR
+                // observations for the checked member identities.
+                bool closed=dormant_counts.size()==12&&dormant_count_limit&&
+                    lowering.existing_variable_symbol(dormant_count_limit)==lowir::kNoId&&
+                    !invocation.strict_program&&!invocation.ownership&&!invocation.provisional_runtime&&
+                    !provider&&!importer&&!program_unit&&!program_sites&&!expected_collection;
+                std::unordered_set<const sema::FunctionEntity*> unique;
+                unsigned incoming=0;
+                for(const auto* f:dormant_counts) {
+                    if(!f||!unique.insert(f).second||f->used||f->definition_demanded||
+                       lowering.has_function_entry(f)||lowering.existing_function_symbol(f)!=lowir::kNoId)
+                        closed=false;
+                    if(f)incoming+=f->odr_use_observations;
+                }
+                for(const auto& definition:emitted)if(unique.contains(definition.entity))closed=false;
+                if(!closed||incoming+3!=strict->dormant_count_edges) {
+                    strict->findings.push_back({"CXN0001","shared counter acquired a symbol or runtime demand",path,0,0,true});
+                    return strict_result(invocation,*strict);
+                }
+                strict->dormant_count_not_lowered+=unique.size();
+                ++strict->dormant_count_limit_absent;
             }
             if(strict&&!dormant_unique.empty()) {
                 // A dependent owner or deleter signature never permits an

@@ -1531,6 +1531,7 @@ class Check {
 #include "sema/native_strict_float_predicates.inc"
 #include "sema/native_strict_dormant_search.inc"
 #include "sema/native_strict_exception_handle.inc"
+#include "sema/native_strict_shared_count.inc"
 #include "sema/native_strict_dormant_table.inc"
 #include "sema/native_strict_dormant_text.inc"
 #include "sema/native_strict_dormant_predicates.inc"
@@ -3455,7 +3456,8 @@ class Check {
                 break;
             }
             case DeclKind::Class:
-                if(!exception_record(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                if(!sc_declaration(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                   !exception_record(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !slot_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !emit_record(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !interfaces_.declaration(static_cast<const ClassDecl&>(*d),item.lexical)&&
@@ -3622,7 +3624,8 @@ class Check {
                 else if(!expected_provider_declaration_alias(a,item.lexical))type_alias(a.declared,d->location);
                 break;}
             case DeclKind::StaticAssert:
-                if(!expected_provider_identity_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
+                if(!sc_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
+                   !expected_provider_identity_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
                    !float_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
                    !abi_constant_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical))
                     unknown(d->location,"declaration outside native scalar scope");
@@ -4031,6 +4034,8 @@ public:
             unknown(UINT32_MAX,"termination hook demand requires an interposition and runtime proof");
         if(out_.findings.empty()&&!audit_exception_handle())
             unknown(UINT32_MAX,"incomplete or externally demanded exception handle requires a lifetime proof");
+        if(out_.findings.empty()&&!sc_complete())
+            unknown(UINT32_MAX,"unconfirmed shared control, atomic or callback demand");
         if(out_.findings.empty()&&!up_complete())
             unknown(UINT32_MAX,"unconfirmed unique owner declaration, instantiation or lifetime demand");
         if(out_.findings.empty()&&!opt_complete())unknown(UINT32_MAX,"engaged owner requires independent storage and lifetime proof");

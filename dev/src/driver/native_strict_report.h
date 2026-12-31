@@ -283,6 +283,8 @@ struct NativeStrictReport {
     std::size_t dormant_enum_unions=0,dormant_enum_points=0,dormant_enum_ranges=0,dormant_guarded_reads=0;
     std::size_t dormant_search_functions=0,dormant_search_edges=0,dormant_search_not_lowered=0;
     std::size_t dormant_exception_functions=0,dormant_exception_edges=0,dormant_exception_not_lowered=0;
+    std::size_t dormant_count_functions=0,dormant_count_edges=0,dormant_count_links=0;
+    std::size_t dormant_count_atomics=0,dormant_count_callbacks=0,dormant_count_not_lowered=0,dormant_count_limit_absent=0;
     std::size_t dormant_unique_functions=0,dormant_unique_formations=0,dormant_unique_keys=0,dormant_unique_not_lowered=0;
     std::size_t dormant_text_functions=0,dormant_text_tables=0,dormant_text_calls=0,dormant_text_literals=0;
     std::size_t dormant_text_not_lowered=0,dormant_text_tables_not_lowered=0,dormant_text_callees_not_lowered=0;
@@ -464,6 +466,11 @@ struct NativeStrictReport {
     }
     bool source_accepted() const { return findings.empty() && byte_unit_source_proved() && integral_source_proved() && pair_source_proved() && (empty_translation_unit ? empty_source_proved() : functions != 0) &&
         initialized_functions == functions &&
+        ((!dormant_count_functions&&!dormant_count_edges&&!dormant_count_links&&!dormant_count_atomics&&
+          !dormant_count_callbacks&&!dormant_count_not_lowered&&!dormant_count_limit_absent)||
+         (!empty_translation_unit&&dormant_count_functions==12&&dormant_count_edges==9&&
+          dormant_count_links==8&&dormant_count_atomics==4&&dormant_count_callbacks==2&&
+          dormant_count_not_lowered==12&&dormant_count_limit_absent==1)) &&
         ((!dormant_unique_functions&&!dormant_unique_formations&&!dormant_unique_keys&&!dormant_unique_not_lowered)||
          (!empty_translation_unit&&dormant_unique_functions==36&&dormant_unique_formations==8&&
           dormant_unique_keys==10&&dormant_unique_not_lowered==36)) &&
@@ -1351,6 +1358,13 @@ struct NativeStrictReport {
             << ",\"dormantSearchFunctions\":" << dormant_search_functions
             << ",\"dormantSearchEdges\":" << dormant_search_edges
             << ",\"dormantSearchNotLowered\":" << dormant_search_not_lowered
+            << ",\"dormantCountFunctions\":" << dormant_count_functions
+            << ",\"dormantCountEdges\":" << dormant_count_edges
+            << ",\"dormantCountLinks\":" << dormant_count_links
+            << ",\"dormantCountAtomics\":" << dormant_count_atomics
+            << ",\"dormantCountCallbacks\":" << dormant_count_callbacks
+            << ",\"dormantCountNotLowered\":" << dormant_count_not_lowered
+            << ",\"dormantCountLimitAbsent\":" << dormant_count_limit_absent
             << ",\"dormantUniqueFunctions\":" << dormant_unique_functions
             << ",\"dormantUniqueFormations\":" << dormant_unique_formations
             << ",\"dormantUniqueKeys\":" << dormant_unique_keys
