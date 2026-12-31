@@ -78,6 +78,10 @@ struct NativeStrictScopeResult
     std::size_t provisional_allocation_role_declarations=0;
     // Actual typed body entities checked, consumed while SemanticGraph lives.
     std::vector<const FunctionEntity*> checked_functions;
+    // Subset of checked_functions with checked by-value pair signatures and
+    // bodies. One selected direct edge per source call, while the graph lives.
+    std::vector<const FunctionEntity*> checked_pair_functions;
+    std::vector<NativeStrictCallEdge> pair_calls;
     std::vector<const FunctionEntity*> checked_static_members;
     std::vector<NativeStrictCallEdge> static_member_calls;
     std::vector<NativeStrictObjectIdentity> checked_objects;

@@ -267,6 +267,41 @@ struct NativeStrictReport {
             object_bytes==grouped_expected_ownership.bytes();
     }
 
+    // The pair observation is optional. No synthetic slots are credited to
+    // scalar or empty units. Counts are published only for this scope, after
+    // checking individual retained symbols against their physical transfers.
+    struct PairSummary {
+        std::size_t records=0,functions=0,inputs=0,calls=0,arguments=0,results=0,result_functions=0;
+        std::size_t lowir_functions=0,lowir_inputs=0,lowir_calls=0,lowir_arguments=0,lowir_results=0,
+            lowir_returns=0,lowir_copies=0,padded_copies=0,field_copies=0;
+        std::size_t retained=0,pruned=0,machine_entries=0,machine_arguments=0,machine_calls=0,
+            machine_results=0,machine_returns=0,machine_copies=0;
+        bool verified=false;
+        bool operator==(const PairSummary&) const=default;
+    } pair;
+    bool pair_source_proved() const {
+        if(!pair.functions)return pair==PairSummary{};
+        return !empty_translation_unit&&!provisional_runtime&&pair.records&&pair.functions<=functions&&
+            pair.functions==pair.lowir_functions&&pair.inputs>=pair.functions&&pair.inputs==pair.lowir_inputs&&
+            pair.calls==pair.lowir_calls&&pair.calls<=pair.arguments&&pair.arguments==pair.lowir_arguments&&
+            pair.results<=pair.calls&&pair.results==pair.lowir_results&&pair.result_functions<=pair.functions&&
+            pair.result_functions<=pair.lowir_returns&&(!pair.lowir_returns||pair.result_functions)&&
+            pair.lowir_copies>=pair.lowir_inputs&&pair.padded_copies<=pair.lowir_copies;
+    }
+    bool pair_machine_proved() const {
+        if(!pair.functions)return pair==PairSummary{};
+        return pair.verified&&pair.retained<=machine_functions&&pair.pruned<=machine_pruned_functions&&
+            pair.retained+pair.pruned==pair.functions&&pair.calls<=abi_calls&&
+            pair.inputs+pair.arguments<=abi_parameter_checks&&
+            pair.machine_entries>=pair.retained&&pair.machine_entries<=pair.inputs&&
+            pair.machine_arguments<=pair.arguments&&pair.machine_calls<=pair.calls&&
+            pair.machine_results<=pair.results&&pair.machine_returns<=pair.lowir_returns&&
+            (pair.pruned||(pair.machine_entries==pair.inputs&&pair.machine_arguments==pair.arguments&&
+              pair.machine_calls==pair.calls&&pair.machine_results==pair.results&&
+              pair.machine_returns==pair.lowir_returns));
+    }
+
+
     // An empty unit proves absence at each layer. No synthetic function,
     // CFG node, ABI check or machine instruction is credited to this path.
     bool empty_translation_unit=false, empty_lowir=false, empty_object=false;
@@ -284,7 +319,7 @@ struct NativeStrictReport {
             !machine_relocation_checks && !machine_branch_checks && !abi_functions &&
             !abi_symbol_checks && !abi_calls && !abi_return_checks && !provisional_runtime;
     }
-    bool source_accepted() const { return findings.empty() && (empty_translation_unit ? empty_source_proved() : functions != 0) &&
+    bool source_accepted() const { return findings.empty() && pair_source_proved() && (empty_translation_unit ? empty_source_proved() : functions != 0) &&
         initialized_functions == functions &&
         functions + constant_only_functions == source_functions_checked &&
         validated_lowir && cfg_nodes >= functions && cfg_work_steps >= cfg_nodes &&
@@ -309,7 +344,7 @@ struct NativeStrictReport {
         tls_address_checks==tls_lowir_reads+tls_lowir_writes &&
         byte_read_checks<=array_read_checks && byte_write_checks<=array_write_checks &&
         byte_physical_regions<=array_physical_regions; }
-    bool checked_body_and_object() const { return !unexpected_lowir_pending && !expected_provider_preopt_pending &&
+    bool checked_body_and_object() const { return pair_machine_proved() && !unexpected_lowir_pending && !expected_provider_preopt_pending &&
         ((!unexpected_lowir_plans&&!unexpected_machine_verified&&!unexpected_machine_functions)||
          (unexpected_machine_verified&&unexpected_lowir_plans==1&&unexpected_lowir_regions==4&&
           unexpected_lowir_loads==2&&unexpected_lowir_stores==2&&unexpected_lowir_getter_reads==2&&unexpected_lowir_compares==2&&
@@ -479,6 +514,33 @@ struct NativeStrictReport {
             out << ",\"unsupported\":" << (d.unsupported?"true":"false") << "}\n";
         }
         out << "{\"kind\":\"summary\",\"functions\":" << functions;
+        if(pair.functions)out
+            << ",\"pairRecords\":" << pair.records
+            << ",\"pairSourceFunctions\":" << pair.functions
+            << ",\"pairSourceInputs\":" << pair.inputs
+            << ",\"pairSourceCalls\":" << pair.calls
+            << ",\"pairSourceArguments\":" << pair.arguments
+            << ",\"pairSourceResults\":" << pair.results
+            << ",\"pairSourceResultFunctions\":" << pair.result_functions
+            << ",\"pairLowIRFunctions\":" << pair.lowir_functions
+            << ",\"pairLowIRInputs\":" << pair.lowir_inputs
+            << ",\"pairLowIRCalls\":" << pair.lowir_calls
+            << ",\"pairLowIRArguments\":" << pair.lowir_arguments
+            << ",\"pairLowIRResults\":" << pair.lowir_results
+            << ",\"pairLowIRReturns\":" << pair.lowir_returns
+            << ",\"pairLowIRCopies\":" << pair.lowir_copies
+            << ",\"pairLowIRPaddedCopies\":" << pair.padded_copies
+            << ",\"pairLowIRFieldCopies\":" << pair.field_copies
+            << ",\"pairMachineFunctions\":" << pair.retained
+            << ",\"pairPrunedFunctions\":" << pair.pruned
+            << ",\"pairMachineEntries\":" << pair.machine_entries
+            << ",\"pairMachineArguments\":" << pair.machine_arguments
+            << ",\"pairMachineCalls\":" << pair.machine_calls
+            << ",\"pairMachineResults\":" << pair.machine_results
+            << ",\"pairMachineReturns\":" << pair.machine_returns
+            << ",\"pairMachineCopies\":" << pair.machine_copies
+            << ",\"pairPhysicalVerified\":" << (pair.verified?"true":"false");
+
         if(!inline_constants.empty()) {
             out << ",\"inlineConstantsVerified\":" << inline_constants_verified << ",\"inlineConstants\":[";
             bool comma=false;

@@ -41,6 +41,7 @@
 #include "native/object/native_program_target_abi.hpp"
 #include "native/object/native_program_caller_machine.hpp"
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
+#include "gpu_compile/native_strict_pair_lowir.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1684,8 +1685,271 @@ bool empty_strict_program(const lowir::Program& p)
         p.function_bindings.empty() && p.equivalent_entries.empty();
 }
 
+// Only these numeric per-Program identities survive lower_source. Source
+// ownership is established while the graph, the selected callees and the
+// parameter bindings are live. Neither a symbol name nor the ABI envelope
+// can distinguish two different records with the same object representation.
+struct StrictPairs {
+    cxc::gpu_compile::NativePairContracts contracts;
+    std::unordered_map<uint32_t,lowir::SymbolId> by_index;
+    std::unordered_map<lowir::SymbolId,cxc::gpu_compile::NativePairEffects> effects;
+};
+
+struct StrictPairSource {
+    using Function=sema::FunctionEntity;
+    std::unordered_map<const Function*,uint32_t> functions;
+    std::unordered_map<const sema::ClassEntity*,uint32_t> records;
+    std::size_t budget=1u<<18;
+
+    bool record(const sema::Type* t,StrictPairs& state,uint32_t& id) {
+        using namespace cxc::gpu_compile;
+        if(!t||t->kind!=sema::TypeKind::Class||!t->canonical||t->cv||t->transparent_union()||
+           t->target!=target_model::Target::Linux||!t->entity||t->entity->kind!=sema::EntityKind::Class)
+            return false;
+        const auto* cls=sema::ClassOf(t);
+        if(!cls||!cls->type||cls->type->canonical!=t->canonical||!cls->scope||cls->scope->entity!=cls||
+           !cls->complete||cls->key!=TokenKind::KW_STRUCT||cls->bases||cls->base_count||cls->dynamic||
+           cls->packed||cls->pack||cls->may_alias||cls->contains_volatile_or_union||cls->contains_volatile||
+           cls->member_count!=2||cls->layout!=sema::FactState::Done||cls->size!=16||cls->alignment!=8)
+            return false;
+        const auto existing=records.find(cls);
+        if(existing!=records.end()) {id=existing->second;return true;}
+        if(records.size()>=256)return false;
+        const auto* first=cls->members;
+        const auto* second=cls->last_member;
+        if(!first||!second||first->next!=second||second->next||first->variable==second->variable)return false;
+        const auto field=[&](const sema::DataMember* m,unsigned ordinal,FundamentalType kind) {
+            const auto* entity=m->variable;
+            if(!entity||entity->kind!=sema::EntityKind::Variable||!entity->name||entity->owner!=cls->scope||
+               m->access!=sema::Access::Public||m->ordinal!=ordinal||m->offset!=64*ordinal||
+               m->packed||m->bit_field||m->overlapping)return false;
+            const auto* variable=static_cast<const sema::VariableEntity*>(entity);
+            const auto* type=entity->type;
+            return variable->member&&!variable->is_static&&!variable->is_mutable&&variable->data_member==m&&
+                type&&type->kind==sema::TypeKind::Fundamental&&!type->cv&&type->target==t->target&&
+                type->fundamental==kind&&FundamentalTypeSize(kind,t->target)==(kind==FundamentalType::Bool?1:8);
+        };
+        const bool padded=field(second,1,FundamentalType::Bool);
+        if(!field(first,0,FundamentalType::UnsignedLongInt)||
+           (!padded&&!field(second,1,FundamentalType::UnsignedLongInt)))return false;
+        id=static_cast<uint32_t>(records.size());
+        // An ordinal is unique only within its exact declaring class.
+        const NativePairRecord layout{padded?NativePairLayout::u64_bool:NativePairLayout::u64_u64,
+            uint32_t(cls->size),uint32_t(cls->alignment),2*id+first->ordinal,2*id+second->ordinal,
+            uint32_t(first->offset/8),uint32_t(second->offset/8)};
+        return records.emplace(cls,id).second&&state.contracts.records.emplace(id,layout).second;
+    }
+
+    bool definition(const Function* f,uint32_t index,lowir::SymbolId symbol,
+                    const lowir::Program& program,StrictPairs& state) {
+        const auto* type=f->type->canonical;
+        const auto& fn=program.functions[index];
+        const auto& sig=program.signatures[fn.signature];
+        if(!f->scope||!f->defined||!f->body||!f->body->body||f->member||f->templated||f->primary||
+           type->kind!=sema::TypeKind::Function||type->variadic||!type->element||!type->params||
+           !type->param_count||type->param_count>3||!fn.body||fn.body->parameter_count!=type->param_count||
+           sig.parameter_count!=type->param_count||sig.first_parameter>program.parameters.size()||
+           sig.parameter_count>program.parameters.size()-sig.first_parameter||
+           sig.boundary.arity!=ir_model::CAM_FIXED||fn.body->temps.size()<sig.parameter_count||
+           fn.body->slots.size()<sig.parameter_count)return false;
+        cxc::gpu_compile::NativePairFunction contract;
+        contract.source=functions.at(f);contract.signature=fn.signature;
+        const auto* result=type->element;
+        const auto object=lowir::Type::object(16,3);
+        if(result->kind==sema::TypeKind::Fundamental) {
+            if(result->fundamental!=FundamentalType::Bool||result->cv||sig.boundary.result_classes||
+               sig.result!=lowir::Type::scalar(lowir::TypeKind::U8))return false;
+        } else if(!record(result,state,contract.result)||sig.result!=object)return false;
+        // FunctionLowering allocates each direct parameter home in the order
+        // of the actual bindings, before any local or outgoing temporary.
+        const auto& body=*fn.body;
+        if(body.layout.empty()||body.layout.front()>=body.blocks.size())return false;
+        auto entry=body.blocks[body.layout.front()].first;
+        uint32_t i=0;
+        for(const auto* b=f->scope->bindings;b;b=b->next) {
+            if(!budget)return false;
+            --budget;
+            if(b->kind!=sema::BindingKind::Parameter)continue;
+            const auto* e=b->entity;
+            if(i>=type->param_count||!e||e->kind!=sema::EntityKind::Parameter||!b->name||
+               b->declared_in!=f->scope||e->owner!=f->scope||b->name!=e->name||!b->type||!e->type||
+               !type->params[i]||b->type->canonical!=type->params[i]->canonical||
+               e->type->canonical!=type->params[i]->canonical)return false;
+            uint32_t record_id=lowir::kNoId;
+            if(!record(type->params[i],state,record_id))return false;
+            const auto& param=program.parameters[sig.first_parameter+i];
+            if(param.type!=object||param.pass!=ir_model::PPM_DIRECT||param.object_bytes||
+               !param.name||param.name>=program.names.size()||std::strcmp(program.spelling(param.name),b->name->spelling)!=0||
+               lowir::own_name(body.temps[i])!=param.name||lowir::own_name(body.slots[i])!=param.name||
+               body.slots[i].type!=object||entry>=body.instructions.size())return false;
+            // In particular, swapping two same-class incoming values must
+            // not pass merely because both storage types and extents agree.
+            const auto& home=body.instructions[entry];
+            if(home.op!=lowir::Opcode::Addr||home.ops[0]!=lowir::Value::slot(i)||
+               home.next>=body.instructions.size())return false;
+            const auto& copy=body.instructions[home.next];
+            if(copy.op!=lowir::Opcode::CopyObject||copy.ops[0]!=lowir::Value::temp(i)||
+               copy.ops[1]!=lowir::Value::temp(home.result))return false;
+            entry=copy.next;
+            contract.parameters.push_back(record_id);
+            ++i;
+        }
+        return i==type->param_count&&state.by_index.emplace(index,symbol).second&&
+            state.contracts.functions.emplace(symbol,std::move(contract)).second;
+    }
+
+    // A directly returned class value is lowered in the return statement's
+    // debug scope. Permit that site only for the exact selected call.
+    static uint32_t return_site(const sema::NativeStrictCallEdge& edge) {
+        const auto& items=edge.caller->body->body->items;
+        if(items.size) {
+            const auto* last=items[items.size-1];
+            if(last&&last->kind==syntax::StmtKind::Return) {
+                const auto* value=static_cast<const syntax::ValueStmt*>(last)->value;
+                if(value&&value->kind==syntax::ExprKind::Call&&value->location==edge.location&&
+                   value->facts&&value->facts->entity==edge.callee&&(value->facts->flags&sema::kDirectCall))
+                    return last->location;
+            }
+        }
+        return UINT32_MAX;
+    }
+
+    bool calls(const std::vector<sema::NativeStrictCallEdge>& edges,
+               const std::unordered_map<const Function*,uint32_t>& emitted,
+               const lowir::Program& program,const SourcePositions& positions,
+               StrictPairs& state,NativeStrictReport::PairSummary& counts) {
+        auto& contracts=state.contracts.functions;
+        if(contracts.size()!=functions.size()||edges.size()>32768)return false;
+        std::unordered_map<uint32_t,std::vector<uint32_t>> pending;
+        for(uint32_t i=0;i<edges.size();++i) {
+            const auto& edge=edges[i];
+            if(!functions.count(edge.caller)||!functions.count(edge.callee)||edge.location==UINT32_MAX||
+               !emitted.count(edge.caller)||!emitted.count(edge.callee))return false;
+            const auto target=emitted.at(edge.callee);
+            if(!contracts.count(target))return false;
+            const auto& callee=contracts.at(target);
+            counts.arguments+=callee.parameters.size();
+            if(callee.result!=lowir::kNoId)++counts.results;
+            pending[emitted.at(edge.caller)].push_back(i);
+        }
+        counts.records=state.contracts.records.size();
+        for(const auto& [entity,symbol]:emitted) {
+            if(symbol>=program.symbols.size())return false;
+            const auto index=program.symbols[symbol].detail;
+            if(index>=program.functions.size()||!program.functions[index].body)return false;
+            const auto& body=*program.functions[index].body;
+            if(body.instructions.size()>budget)return false;
+            budget-=body.instructions.size();
+            auto found=contracts.find(symbol);
+            const bool pair=found!=contracts.end();
+            if(pair) {
+                if(!functions.count(entity)||found->second.source!=functions.at(entity))return false;
+                counts.inputs+=found->second.parameters.size();
+                if(found->second.result!=lowir::kNoId)++counts.result_functions;
+            }
+            for(lowir::InstId i=0;i<body.instructions.size();++i) {
+                const auto& ins=body.instructions[i];
+                if(ins.op!=lowir::Opcode::Call)continue;
+                const auto target=ins.ops[0];
+                const bool selected=target.is(lowir::ValueKind::Symbol)&&contracts.count(target.index);
+                if(selected!=pair)return false;
+                if(!pair)continue;
+                if(!ins.location||ins.location>body.locations.size())return false;
+                const auto loc=body.location_of(ins);
+                if(!loc.file||loc.file>=program.names.size()||!loc.line||!loc.column)return false;
+                const auto matches=[&](uint32_t point) {
+                    return point!=UINT32_MAX&&positions.line_of(point)==loc.line&&positions.column_of(point)==loc.column&&
+                        positions.file_of(point)==program.spelling(loc.file);
+                };
+                // Identity first, position second. Reject ambiguous
+                // same-position calls instead of consuming an arbitrary one.
+                auto& candidates=pending[symbol];
+                if(candidates.size()>budget)return false;
+                budget-=candidates.size();
+                uint32_t match=lowir::kNoId;
+                for(uint32_t j=0;j<candidates.size();++j) {
+                    const auto& edge=edges[candidates[j]];
+                    if(emitted.at(edge.callee)!=target.index)continue;
+                    if(!matches(edge.location)&&!(ins.type.is_object()&&matches(return_site(edge))))continue;
+                    if(match!=lowir::kNoId)return false;
+                    match=j;
+                }
+                if(match==lowir::kNoId)return false;
+                const auto* callee=edges[candidates[match]].callee;
+                found->second.calls.push_back({i,target.index,functions.at(callee)});
+                candidates[match]=candidates.back();
+                candidates.pop_back();
+            }
+            if(pair&&!pending[symbol].empty())return false;
+        }
+        return true;
+    }
+};
+
+
+// The existing ABI validator checks register parts and frame homes. The
+// object decoder checks their exact instruction fields and relocations. Join
+// those observations to the same retained LowIR owners, never to names alone.
+bool check_strict_pair_machine(const StrictPairs& state,
+    const std::vector<native::MachineFunctionRange>& retained,const std::vector<uint32_t>& pruned,
+    const native::NativeStrictMachineResult& machine,NativeStrictReport::PairSummary& out)
+{
+    using Kind=native::NativeStrictPairKind;
+    const auto& functions=state.contracts.functions;
+    if(functions.empty()||out.verified||state.effects.size()!=functions.size()||
+       machine.transfer_plan_checks!=retained.size())return false;
+    std::unordered_map<uint32_t,uint32_t> symbols;
+    for(const auto& range:retained) {
+        if(functions.count(range.lowir_symbol)) {
+            if(!symbols.emplace(range.lowir_symbol,range.object_symbol).second)return false;
+        } else if(!range.transfers.pairs.empty())return false;
+    }
+    for(const auto symbol:pruned)if(functions.count(symbol))++out.pruned;
+    if(symbols.size()+out.pruned!=functions.size())return false;
+    for(const auto& range:retained) {
+        const auto owner=functions.find(range.lowir_symbol);
+        if(owner==functions.end())continue;
+        const auto it=state.effects.find(range.lowir_symbol);
+        const auto& transfer=range.transfers;
+        const auto& calls=owner->second.calls;
+        if(it==state.effects.end()||transfer.owner!=range.lowir_symbol||transfer.calls.size()!=calls.size())
+            return false;
+        const auto& effects=it->second;
+        std::size_t inputs=0,arguments=0,results=0,returns=0;
+        for(const auto& event:transfer.pairs) {
+            switch(event.kind) {
+            case Kind::Entry:++inputs;break;
+            case Kind::Argument:++arguments;break;
+            case Kind::Result:++results;break;
+            case Kind::Return:++returns;break;
+            case Kind::Copy:++out.machine_copies;break;
+            default:return false;
+            }
+        }
+        if(inputs!=effects.inputs||arguments!=effects.arguments||results!=effects.results||
+           returns!=effects.returns||calls.size()!=effects.calls)return false;
+        for(std::size_t i=0;i<calls.size();++i) {
+            const auto& actual=transfer.calls[i];
+            const auto target=symbols.find(calls[i].target);
+            if(actual.tail||actual.target!=calls[i].target||target==symbols.end()||
+               target->second!=actual.object_symbol)return false;
+        }
+        ++out.retained;
+        out.machine_entries+=inputs;out.machine_arguments+=arguments;
+        out.machine_calls+=calls.size();out.machine_results+=results;out.machine_returns+=returns;
+    }
+    // Frame Copy counts MOVUPS observations. It need not equal CopyObject:
+    // register spills and scalarized field copies follow other paths.
+    out.verified=out.machine_entries==machine.pair_entries&&out.machine_arguments==machine.pair_arguments&&
+        out.machine_calls<=machine.direct_transfer_checks&&out.machine_results==machine.pair_results&&
+        out.machine_returns==machine.pair_returns&&out.machine_copies==machine.pair_copies;
+    return out.verified;
+}
+
+
 void check_strict_initialization(const lowir::Program& program, const std::string& path,
-    NativeStrictReport& report, const StrictObjectRegions& objects,const StrictMutableRegions& mutable_regions, const sema::NativeStrictSummarySet* summary=nullptr)
+    NativeStrictReport& report, const StrictObjectRegions& objects,const StrictMutableRegions& mutable_regions,
+    StrictPairs& pairs,const sema::NativeStrictSummarySet* summary=nullptr)
 {
     using namespace cxc::gpu_compile;
     const auto location = [&](const lowir::DebugLocation& loc, const std::string& code,
@@ -1775,6 +2039,11 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         }
     }
     std::size_t work_budget = 1u << 20;
+    if(report.pair.functions&&(summary||direct_mutable_mode||direct_array_mode||!tls_regions.empty()||
+       report.provisional_runtime||pairs.contracts.functions.size()!=report.pair.functions||
+       pairs.by_index.size()!=report.pair.functions||!pairs.effects.empty())) {
+        report.findings.push_back(location({},"CXN0001","pair by-value definitions require a closed same-unit scope",true));return;
+    }
     const std::unordered_set<uint32_t> checked(report.runtime_function_indices.begin(),
                                                 report.runtime_function_indices.end());
     for (uint32_t index = 0; index < program.functions.size(); ++index) {
@@ -1803,9 +2072,17 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         const auto found=objects.find(index);
         static const std::vector<LowirObjectFieldRegion> no_regions;
         const auto& regions=found==objects.end() ? no_regions : found->second;
+        const auto pair=report.pair.functions?pairs.by_index.find(index):pairs.by_index.end();
+        const bool pair_body=pair!=pairs.by_index.end();
+        if(pair_body&&(!regions.empty()||mutable_regions.count(index)||pair->second>=program.symbols.size()||
+           program.symbols[pair->second].detail!=index)) {
+            report.findings.push_back(location(function.location,"CXN0001","pair storage ownership mismatch",true));return;
+        }
         std::size_t facts=regions.size();
-        for (const auto& slot:body.slots)
+        for (const auto& slot:body.slots) {
             if (slot.type.is_integer() || slot.type.is_float() || slot.type.is_pointer()) ++facts;
+            else if(pair_body&&slot.type.is_object())facts+=2;
+        }
         const auto partitions = std::max<std::size_t>(1, (facts + 63) / 64);
         if (partitions > lowir_slot_init_max_partitions ||
             body.instructions.size() >= work_budget / partitions) {
@@ -1830,7 +2107,9 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         if((direct_mutable_mode||direct_array_mode)&&!borrow_symbols.count(index)) {
             report.findings.push_back(location(function.location,"CXN0001","missing actual source identity for mutable bool context",true));return;
         }
-        const auto graphs = summary||direct_mutable_mode||direct_array_mode ? lower_closed_borrow_slot_init_partitions(body,regions,borrow_symbols.at(index),borrow_contracts,aliases,
+        NativePairEffects effects{};
+        const auto graphs = pair_body ? lower_native_strict_pair_partitions(program,pair->second,pairs.contracts,effects) :
+             summary||direct_mutable_mode||direct_array_mode ? lower_closed_borrow_slot_init_partitions(body,regions,borrow_symbols.at(index),borrow_contracts,aliases,
              direct_mutable_mode?&direct_mutable:nullptr,direct_array_mode?&direct_array_views:nullptr) :
              lower_closed_lexical_slot_init_partitions(body,regions,aliases,tls_regions.empty()?nullptr:&tls_regions);
         if (!graphs.supported()) {
@@ -1898,6 +2177,17 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             results.push_back(std::move(result.value));
         }
         if (!complete) continue;
+        if(pair_body) {
+            if(!pairs.effects.emplace(pair->second,effects).second) {
+                report.findings.push_back(location(function.location,"CXN0001","duplicate pair initialization owner",true));return;
+            }
+            auto& counts=report.pair;
+            ++counts.lowir_functions;
+            counts.lowir_inputs+=effects.inputs;counts.lowir_arguments+=effects.arguments;
+            counts.lowir_calls+=effects.calls;counts.lowir_results+=effects.results;
+            counts.lowir_returns+=effects.returns;counts.lowir_copies+=effects.copies;
+            counts.padded_copies+=effects.padded_copies;counts.field_copies+=effects.field_copies;
+        }
         ++report.initialized_functions;
         for (const auto& d : slot_init_partition_diagnostics(graphs, results)) {
             const auto name = d.slot < body.slots.size() ? body.slots[d.slot].name : 0;
@@ -1912,6 +2202,8 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
                 std::string("possibly uninitialized scalar read")+(desc.empty()?"":": "+desc),false));
         }
     }
+    if(report.findings.empty()&&!report.pair_source_proved())
+        report.findings.push_back(location({},"CXN0001","incomplete source-to-LowIR pair coverage",true));
     if(direct_mutable_mode) {
         std::vector<std::array<uint32_t,3>> expected;
         std::unordered_set<uint32_t> called;
@@ -2072,7 +2364,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
     StrictMutableRegions* mutable_regions=nullptr,StrictIntegerFunctions* integer_functions=nullptr,
     cxc::gpu_compile::NativeProgramUnitSites* program_sites=nullptr,
     std::optional<ExpectedProviderSelectionProbe>* selection_probe=nullptr,
-    GroupedExpectedSourceCollection* expected_collection=nullptr)
+    GroupedExpectedSourceCollection* expected_collection=nullptr,StrictPairs* pairs=nullptr)
 {
 	const std::string& path = input.name;
 	const PreprocessorOptions& options = invocation.source_preprocessor(input);
@@ -2318,7 +2610,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             }
             sema::NativeAllocationSourceIdentity provisional_source;
             std::vector<const sema::FunctionEntity*> checked_functions,checked_static_members;
-            std::vector<sema::NativeStrictCallEdge> static_member_calls;
+            std::vector<sema::NativeStrictCallEdge> static_member_calls,pair_calls;
+            std::vector<const sema::FunctionEntity*> checked_pair_functions;
             std::unordered_map<const sema::FunctionEntity*,std::string> provider_export_entities;
             std::vector<sema::NativeStrictObjectIdentity> checked_objects;
             std::vector<sema::NativeStrictTlsIdentity> checked_tls;
@@ -2865,6 +3158,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 // Until successful lowering has established runtime coverage,
                 // no checked source body counts as a runtime CFG proof.
                 checked_functions = std::move(result.checked_functions);
+                checked_pair_functions=std::move(result.checked_pair_functions);
+                pair_calls=std::move(result.pair_calls);
                 checked_static_members=std::move(result.checked_static_members);
                 static_member_calls=std::move(result.static_member_calls);
                 strict->enum_bitwise_declaration_checks+=result.enum_bitwise_declaration_checks;
@@ -3114,6 +3409,25 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     checked_functions.begin(),checked_functions.end());
                 const std::unordered_set<const sema::FunctionEntity*> static_members(checked_static_members.begin(),checked_static_members.end());
                 std::unordered_set<uint32_t> indices;
+                std::optional<StrictPairSource> pair_source;
+                if(!checked_pair_functions.empty()||!pair_calls.empty()) {
+                    if(!pairs||!pairs->contracts.functions.empty()||invocation.ownership||invocation.strict_program||
+                       invocation.provisional_runtime||provider||importer||program_unit||program_sites||expected_collection||
+                       strict->empty_translation_unit||strict->unexpected_lowir_pending||strict->expected_provider_preopt_pending||
+                       checked_pair_functions.empty()||checked_pair_functions.size()>256||pair_calls.size()>32768) {
+                        strict->findings.push_back({"CXN0001","pair proof requires bounded same-unit by-value definitions",path,0,0,true});
+                        return strict_result(invocation,*strict);
+                    }
+                    pair_source.emplace();
+                    strict->pair.functions=checked_pair_functions.size();strict->pair.calls=pair_calls.size();
+                    for(uint32_t i=0;i<checked_pair_functions.size();++i) {
+                        const auto* f=checked_pair_functions[i];
+                        if(!f||!remaining.count(f)||!pair_source->functions.emplace(f,i).second) {
+                            strict->findings.push_back({"CXN0001","missing or duplicate checked pair source entity",path,0,0,true});
+                            return strict_result(invocation,*strict);
+                        }
+                    }
+                }
                 std::unordered_map<const sema::FunctionEntity*,uint32_t> emitted_entities,emitted_symbols;
                 std::unordered_set<const sema::FunctionEntity*> mutable_bool_entities,array_view_entities;
                 std::unordered_map<const sema::FunctionEntity*,const sema::Entity*> enum_entities;
@@ -3170,7 +3484,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     const bool direct_array_view=array_view_entities.count(entity);
                     const auto checked_enum=enum_entities.find(entity);
                     const bool direct_enum_entity=checked_enum!=enum_entities.end();
-                    bool valid=type->kind==sema::TypeKind::Function && !type->variadic &&
+                    const bool checked_pair=pair_source&&pair_source->functions.count(entity);
+                    bool valid=!checked_pair&&type->kind==sema::TypeKind::Function && !type->variadic &&
                         sig.boundary.arity==ir_model::CAM_FIXED && !sig.boundary.result_classes &&
                         type->param_count==sig.parameter_count && scalar(type->element,true) &&
                         sig.result==lowering.storage_type(type->element);
@@ -3215,7 +3530,12 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             }
                         }
                     }
-                    if(!valid) {fail_abi("actual lowered signature differs from the checked scalar source ABI");continue;}
+                    if(checked_pair) {
+                        if(direct_static_member||direct_mutable_bool||direct_array_view||direct_enum_entity||
+                           !pair_source->definition(entity,definition.function_index,definition.symbol,program,*pairs)) {
+                            fail_abi("actual pair parameters or return differ from the checked by-value declaration");continue;
+                        }
+                    } else if(!valid) {fail_abi("actual lowered signature differs from the checked scalar source ABI");continue;}
                     const bool c_name=entity->c_linkage || s.metadata.role==ir_model::SR_ENTRY;
                     if(c_name ? definition.abi_object_name!=entity->name->spelling :
                            definition.abi_object_name.compare(0,2,"_Z")!=0) {
@@ -3252,6 +3572,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     strict->runtime_function_indices.push_back(definition.function_index);
                     ++strict->functions;
                 }
+                if(pair_source&&!pair_source->calls(pair_calls,emitted_symbols,lowering.program(),unit.positions(),*pairs,strict->pair))
+                    strict->findings.push_back({"CXN0001","pair calls lack exact checked same-unit source and LowIR identities",path,0,0,true});
                 if(invocation.ownership) {
                     auto& own=*invocation.ownership;
                     for(const auto& e:ownership_edges) {
@@ -4537,6 +4859,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 		auto unit_start = start;
         std::vector<std::string> strict_dependencies;
         StrictObjectRegions strict_objects;
+        StrictPairs strict_pairs;
         StrictMutableRegions mutable_regions;StrictIntegerFunctions integer_functions;
         cxc::gpu_compile::NativeProgramSites group_sites;
         std::optional<ExpectedProviderSelectionProbe> selection_probe;
@@ -4560,7 +4883,8 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                 proof_audit ? &strict_dependencies : nullptr, proof_audit ? &strict_objects : nullptr,
                 proof_audit ? &mutable_regions : nullptr,proof_audit ? &integer_functions : nullptr,group_unit,
                 proof_audit&&sources.end-sources.begin==1&&!lowir_output&&
-                !program_facts_stage&&!invocation.x86_code.assembly_text?&selection_probe:nullptr,collect_expected);
+                !program_facts_stage&&!invocation.x86_code.assembly_text?&selection_probe:nullptr,collect_expected,
+                proof_audit?&strict_pairs:nullptr);
             if(!lowered) {
                 if(expected_collection.provider_pending) {
                     if(source==sources.begin&&!expected_collection.caller_attempted) {
@@ -4933,7 +5257,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     return strict_result(invocation,strict);
                 }
             }
-            check_strict_initialization(program,sources.begin->name,strict,strict_objects,mutable_regions,invocation.ownership);
+            check_strict_initialization(program,sources.begin->name,strict,strict_objects,mutable_regions,strict_pairs,invocation.ownership);
             if(strict.source_accepted())check_strict_integer_functions(program,sources.begin->name,strict,integer_functions,strict_objects);
             if (!strict.source_accepted()) return strict_result(invocation,strict);
             if(strict.unexpected_lowir_pending) {
@@ -5172,6 +5496,9 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     message+=" at "+std::string(object.symbol_name(machine.object_symbol))+" byte "+std::to_string(machine.offset);
                 return fail(message);
             }
+            if(strict.pair.functions&&(!check_strict_pair_machine(strict_pairs,stats.retained_machine_ranges,
+               stats.pruned_machine_symbols,machine,strict.pair)||!strict.pair_machine_proved()))
+                return fail("pair transfers differ from retained checked LowIR owners");
             if(strict.unexpected_lowir_pending) {
                 if(invocation.provisional_runtime||stats.retained_machine_ranges.size()!=1||
                    !stats.pruned_machine_symbols.empty()||strict.abi_functions!=1||!strict.validated_abi||
