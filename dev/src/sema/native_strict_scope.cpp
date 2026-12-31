@@ -2,6 +2,7 @@
 #include "sema/native_strict_scope.h"
 #include "sema/native_strict_range_declarations.h"
 #include "sema/native_strict_list_declarations.h"
+#include "sema/native_strict_interface_declarations.h"
 #include "sema/native_strict_grouped_expected_declarations.h"
 #include "sema/native_strict_grouped_expected_runtime.h"
 #include "sema/native_expected_source_observer.h"
@@ -354,6 +355,9 @@ class Check {
     using ListDeclarations=strict_range::ListDeclarations<Check,NativeStrictTemplateAudit>;
     friend ListDeclarations;
     ListDeclarations lists_{*this};
+    using Interfaces=strict_interface::Declarations<Check>;
+    friend Interfaces;
+    Interfaces interfaces_{*this};
     NativeStrictScopeResult out_;
     const SemanticGraph& graph_;
     const unsigned edition_;
@@ -668,16 +672,18 @@ class Check {
         return true;
     }
     bool check_opaque_demand(const FunctionEntity* f) {
-        if(inert_opaque_classes_.empty()&&type_tags_.empty()&&iterator_traits_.empty())return true;
+        if(inert_opaque_classes_.empty()&&type_tags_.empty()&&iterator_traits_.empty()&&!interfaces_.active())return true;
         if(!inert_opaque_classes_.empty())++out_.sdk_inert_opaque_demand_checks;
-        bool declaration_only=false;
+        bool declaration_only=false,interface_type=false;
         const auto blocked=[&](const ClassEntity* c) {
+            interface_type=interfaces_.contains(c);
             declaration_only=type_tags_.contains(c)||iterator_traits_.contains(c)||
                 (c&&c->templ&&iterator_traits_.contains(c->templ->pattern));
-            return declaration_only||inert_opaque_classes_.contains(c);
+            return declaration_only||inert_opaque_classes_.contains(c)||interface_type;
         };
         const auto reject=[&](){
-            unknown(UINT32_MAX,declaration_only?"runtime function demand involving a declaration-only iterator type":
+            unknown(UINT32_MAX,interface_type?"runtime function demand involving a declaration-only interface":
+                declaration_only?"runtime function demand involving a declaration-only iterator type":
                 "runtime function demand involving an inert opaque record is outside Native scope");
             return false;
         };
@@ -714,9 +720,10 @@ class Check {
         return true;
     }
     void check_inert_demands() {
+        interfaces_.finish();
         if(!audit_cv_compositions()||!audit_unary_predicates()||!audit_remove_pointer_patterns()||
            !audit_integral_guards()||!audit_inert_functions())return;
-        if(!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
+        if(!interfaces_.active()&&!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
            inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty()&&
            default_probes_.empty()&&inert_class_templates_.empty()&&type_tags_.empty())return;
         const auto audit=[&](const DemandList* node) {
@@ -3252,7 +3259,8 @@ class Check {
                 break;
             }
             case DeclKind::Class:
-                if(!range_.comparator(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                if(!interfaces_.declaration(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                   !range_.comparator(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !inert_opaque_forward(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !tag_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !inert_type_tag(static_cast<const ClassDecl&>(*d),item.lexical)&&
