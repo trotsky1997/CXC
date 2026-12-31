@@ -1676,6 +1676,13 @@ struct StrictIntegerOperation {
     bool mixed_nested_enum=false;
 };
 using StrictIntegerFunctions=std::unordered_map<uint32_t,std::vector<StrictIntegerOperation>>;
+bool empty_strict_program(const lowir::Program& p)
+{
+    return !p.assembly && p.symbols.empty() && p.order.empty() && p.globals.empty() &&
+        p.functions.empty() && p.data_items.empty() && p.aliases.empty() &&
+        p.function_bindings.empty() && p.equivalent_entries.empty();
+}
+
 void check_strict_initialization(const lowir::Program& program, const std::string& path,
     NativeStrictReport& report, const StrictObjectRegions& objects,const StrictMutableRegions& mutable_regions, const sema::NativeStrictSummarySet* summary=nullptr)
 {
@@ -1929,7 +1936,10 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
     for(const auto& tls:report.tls_identities)
         if(tls_counts[tls.symbol]!=std::make_pair(tls.reads,tls.writes))
             report.findings.push_back(location({},"CXN0001","actual LowIR private TLS access counts disagree with checked source identity",true));
-    if (report.initialized_functions != report.functions || report.functions == 0)
+    if(report.empty_translation_unit)
+        report.empty_lowir=empty_strict_program(program) && objects.empty() && mutable_regions.empty() &&
+                           !summary && report.validated_lowir && report.findings.empty();
+    if (report.initialized_functions != report.functions || (!report.functions && !report.empty_source_proved()))
         report.findings.push_back(location({}, "CXN0001",
             "Native Strict requires complete source and lowered-function coverage", true));
 }
@@ -2622,6 +2632,17 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         record.column=unit.positions().column_of(e.location);
                         bmi.exports.push_back(std::move(record));
                     }
+                }
+                if(result.empty_translation_unit) {
+                    if(!invocation.native_strict || !invocation.compile_only || invocation.syntax_only ||
+                       invocation.strict_program || invocation.provisional_runtime || invocation.ownership ||
+                       invocation.ordinary_module || program_unit || importer || provider ||
+                       invocation.inputs.size()!=1 || !lowering.object_mode() || lowering.host_objects() ||
+                       !options.cxx_freestanding || options.cxx_edition!=29 ||
+                       invocation.native_sdk.root.empty() || options.target!=target_model::Target::Linux ||
+                       options.language!=SourceLanguage::Cxx || invocation.optimizer.level!=0)
+                        result.findings.push_back({"CXN0001","no checked native scalar definitions",UINT32_MAX,true});
+                    else strict->empty_translation_unit=true;
                 }
                 strict->source_functions_checked += result.functions;
                 strict->cxx_edition = options.cxx_edition;
@@ -4205,6 +4226,23 @@ void capture_abi_stats(NativeStrictReport& report,const native::ObjectStats& sta
     report.abi_stack_argument_bytes=stats.abi_stack_argument_bytes;
 }
 
+native::NativeStrictMachineResult check_empty_strict_machine(
+    const native::object::ObjectFile& object, const native::ObjectStats& stats, const lowir::Program& program)
+{
+    native::NativeStrictMachineResult result;
+    if(!empty_strict_program(program) || !stats.retained_machine_ranges.empty() ||
+       !stats.pruned_machine_symbols.empty() || stats.select.mir_instructions ||
+       object.architecture!=target_model::Architecture::X86_64 || object.assembly_text ||
+       !object.assembly_strings.empty() || !object.assembly_fragments.empty() || !object.assembly_symbols.empty() ||
+       !object.groups.empty() || object.sections.size()!=1 || object.symbols.size()!=1 ||
+       object.sections[0].kind!=native::object::SectionKind::Null || object.sections[0].size ||
+       !object.sections[0].bytes.empty() || !object.sections[0].relocations.empty() ||
+       object.symbols[0].name || object.symbols[0].value || object.symbols[0].size ||
+       object.symbols[0].section || object.strings.empty() || object.strings.front())
+        result.unsupported="nonempty low-level state for an empty translation unit";
+    return result;
+}
+
 // The actual serializer and the existing native ELF reader are independent
 // of the object placement records. Compare all loadable sections, contents,
 // relocated fields and text symbol identities after the reader's documented
@@ -5100,7 +5138,8 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                    allocation_machine.allocation_symbol==UINT32_MAX||allocation_machine.release_symbol==UINT32_MAX)
                     return fail("provisional allocation actual object/LowIR external symbol identity missing");
             }
-            const auto machine=native::ValidateNativeStrictMachine(object,stats.retained_machine_ranges,&checked_division_symbols,
+            const auto machine=strict.empty_translation_unit ? check_empty_strict_machine(object,stats,program) :
+                native::ValidateNativeStrictMachine(object,stats.retained_machine_ranges,&checked_division_symbols,
                 tls_machine_accesses.empty()?nullptr:&tls_machine_accesses,
                 invocation.provisional_runtime?&allocation_machine:nullptr);
             strict.tls_relocation_checks=machine.tls_relocation_checks;
@@ -5151,6 +5190,13 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             }
             if(!strict_elf_roundtrip(object,image,error))
                 return fail("native ELF verification failed: "+error);
+            if(strict.empty_translation_unit) {
+                native::object::ObjectFile empty;
+                std::vector<uint8_t> reference;
+                native::object::encode_elf_object(empty,reference);
+                if(reference!=image)return fail("ELF differs from a zero-definition translation unit");
+                strict.empty_object=true;
+            }
             strict.object_bytes=image.size();
             strict.validated_object=true;
             if(strict.unexpected_lowir_pending) {

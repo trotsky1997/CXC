@@ -70,6 +70,7 @@ struct NativeStrictScopeResult
 {
     NativeStrictExpectedProviderSource expected_provider_source{};
     bool expected_provider_lowir_pending=false;
+    bool empty_translation_unit=false;
     std::vector<NativeStrictScopeFinding> findings;
     std::vector<NativeStrictUnexpectedPlan> unexpected_local_plans;
     bool unexpected_lowir_pending=false;

@@ -881,8 +881,10 @@ class Check {
     void enum_declaration(const EnumDecl& declaration) {
         const auto* spec=declaration.enum_specifier;
         const auto reject=[&](){unknown(declaration.location,"enumeration outside checked named scoped fixed unsigned-byte declaration");};
+        // An empty scoped enum still has a fixed underlying representation.
+        // Verify its actual type, tag, layout and empty binding list below.
         if((summaries_&&(!grouped_expected_||!grouped_observation_))||!spec||!spec->has_body||!spec->scoped||!spec->underlying||!spec->name||
-           spec->name->qualified()||spec->attributes||!spec->enumerators.size||spec->enumerators.size>256) {reject();return;}
+           spec->name->qualified()||spec->attributes||spec->enumerators.size>256) {reject();return;}
         if(!enum_indexed_) {
             enum_indexed_=true;
             std::vector<const Scope*> work{graph_.global};
@@ -3625,7 +3627,14 @@ public:
                 out_.expected_provider_lowir_pending=true;
             else unknown(UINT32_MAX,"expected provider pending source witness reconciliation failed");
         }
-        if(out_.functions==0 && out_.findings.empty())unknown(UINT32_MAX,"no checked native scalar definitions");
+        if(out_.functions==0 && out_.findings.empty()) {
+            // No source declarations survived preprocessing. A declaration
+            // with no lowered definition is intentionally a different case.
+            if(!summaries_&&!allocation_role_&&!grouped_expected_&&
+               tree.declarations.size==out_.builtin_declarations_skipped)
+                out_.empty_translation_unit=true;
+            else unknown(UINT32_MAX,"no checked native scalar definitions");
+        }
         return std::move(out_);
     }
 };

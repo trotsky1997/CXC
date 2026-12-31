@@ -262,7 +262,24 @@ struct NativeStrictReport {
             object_bytes==grouped_expected_ownership.bytes();
     }
 
-    bool source_accepted() const { return findings.empty() && functions != 0 &&
+    // An empty unit proves absence at each layer. No synthetic function,
+    // CFG node, ABI check or machine instruction is credited to this path.
+    bool empty_translation_unit=false, empty_lowir=false, empty_object=false;
+    bool empty_source_proved() const {
+        return empty_translation_unit && empty_lowir && validated_lowir &&
+            !functions && !source_functions_checked && !constant_only_functions &&
+            !initialized_functions && !statements && !expressions && !returns &&
+            !cfg_nodes && !cfg_blocks && !cfg_instructions && runtime_function_indices.empty() &&
+            abi_source_symbols.empty() && tls_identities.empty();
+    }
+    bool empty_machine_proved() const {
+        return empty_source_proved() && empty_object && object_bytes &&
+            !machine_functions && !machine_instructions && !machine_code_bytes &&
+            !machine_mir_instructions && !machine_pruned_functions &&
+            !machine_relocation_checks && !machine_branch_checks && !abi_functions &&
+            !abi_symbol_checks && !abi_calls && !abi_return_checks && !provisional_runtime;
+    }
+    bool source_accepted() const { return findings.empty() && (empty_translation_unit ? empty_source_proved() : functions != 0) &&
         initialized_functions == functions &&
         functions + constant_only_functions == source_functions_checked &&
         validated_lowir && cfg_nodes >= functions && cfg_work_steps >= cfg_nodes &&
@@ -387,9 +404,10 @@ struct NativeStrictReport {
         (!integer_rule_functions || (integer_rule_checks&&integer_rule_work_steps&&integer_rule_state_cells)) &&
         (!mutable_alias_writes || exclusive_loan_checks) && validated_machine && validated_object && validated_abi &&
         tls_physical_regions==tls_declaration_checks && tls_relocation_checks==tls_address_checks &&
-        machine_functions && machine_functions<=functions && machine_instructions>=machine_functions &&
+        (empty_translation_unit ? empty_machine_proved() :
+        (machine_functions && machine_functions<=functions && machine_instructions>=machine_functions &&
         machine_code_bytes>=machine_instructions && machine_mir_instructions && object_bytes>=machine_code_bytes &&
-        machine_section_checks && machine_symbol_checks>=machine_functions &&
+        machine_section_checks && machine_symbol_checks>=machine_functions)) &&
         abi_functions>=machine_functions && abi_functions-machine_functions==machine_pruned_functions &&
         abi_symbol_checks==machine_functions && abi_return_checks>=abi_functions &&
         abi_parameter_checks>=abi_register_arguments && abi_parameter_checks-abi_register_arguments==abi_stack_arguments &&
@@ -455,6 +473,9 @@ struct NativeStrictReport {
             out << ",\"unsupported\":" << (d.unsupported?"true":"false") << "}\n";
         }
         out << "{\"kind\":\"summary\",\"functions\":" << functions
+            << (empty_translation_unit ? ",\"emptyTranslationUnit\":true" : "")
+            << (empty_lowir ? ",\"emptyLowIR\":true" : "")
+            << (empty_object ? ",\"emptyObject\":true" : "")
             << ",\"sourceFunctionsChecked\":" << source_functions_checked
             << ",\"constantOnlyFunctions\":" << constant_only_functions
             << ",\"statements\":" << statements << ",\"expressions\":" << expressions
