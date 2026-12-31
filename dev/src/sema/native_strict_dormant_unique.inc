@@ -452,7 +452,7 @@
            c->bases||c->dependent_bases||c->templ->partials||c->templ->partial_positions)return false;
         const auto* p=c->templ->head->parameters[0];
         const auto& m=w->members;
-        if(!up_array_guard(m[0],c->scope,p)||!alloc_guard(m[1],c->scope,p->name,true,2))return false;
+        if(!up_array_guard(m[0],c->scope,p)||!alloc_guard(m[1],c->scope,p->name,true,2,c->templ->definition_ordinal))return false;
         const auto* init=up_method(m[2],c->scope,0,0,true,true,false,true);
         const auto* convert=up_method(m[3],c->scope,1,1,true,true,false,false,true);
         const auto* call=up_method(m[4],c->scope,1);

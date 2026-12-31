@@ -32,7 +32,7 @@
         return a.condition&&!a.condition->facts&&!a.condition_checked&&!a.independent_condition&&
             !a.user_defined_message?a.condition:nullptr;
     }
-    bool alloc_guard(const Decl* d,const Scope* from,const Identifier* p,bool qualified,unsigned guard=0) {
+    bool alloc_guard(const Decl* d,const Scope* from,const Identifier* p,bool qualified,unsigned guard,uint32_t point) {
         const auto* e=alloc_condition(d);
         if(guard) {
             if(!e||e->kind!=ExprKind::Unary||static_cast<const UnaryExpr*>(e)->op!=TokenKind::OP_LNOT)return false;
@@ -41,7 +41,7 @@
         const auto* n=expected_id(e);
         const auto* rt=allocator_rt();
         if(!n||n->global||!n->dependent_qualifier||n->typename_keyword||n->components.size!=(qualified?4u:2u)||
-           (qualified&&!element_namespace(from,n,rt,2,2))||n->last().kind!=NameComponentKind::Identifier||
+           (qualified&&(!point||!element_namespace(from,n,rt,2,2,point)))||n->last().kind!=NameComponentKind::Identifier||
            n->last().template_keyword||n->last().has_arguments)return false;
         const auto& x=n->components[qualified?2:0];
         if(!invoke_component(x,guard==1?1:2)||!selector_written_type_arg(x.arguments[0],p)||
@@ -63,7 +63,7 @@
         const auto* cv=a.type?transform_name(a.type):expected_id(a.expression);
         if(!cv||cv->global||cv->components.size!=(qualified?3u:1u)||!invoke_component(cv->last(),1)||
            !selector_written_type_arg(cv->last().arguments[0],p)||
-           (qualified?!element_namespace(from,cv,rt,2):!element_lookup(from,rt,cv->last().identifier,cv->location)))return false;
+           (qualified?!element_namespace(from,cv,rt,2,1,point):!element_lookup(from,rt,cv->last().identifier,cv->location)))return false;
         const auto* q=graph_.names.find(rt,cv->last().identifier);
         const auto found=transform_forward_aliases_.find(q?q->type:nullptr);
         if(found==transform_forward_aliases_.end())return false;
@@ -143,7 +143,7 @@
     bool alloc_prefix(const FunctionEntity* f) {
         const auto& body=f->body->body->items;
         const auto* p=HeadOf(f)->parameters[0]->name;
-        return body.size==3&&alloc_guard(slot_declaration(body[0]),f->scope,p,false)&&
+        return body.size==3&&alloc_guard(slot_declaration(body[0]),f->scope,p,false,0,f->definition_ordinal)&&
             expected_size_pattern(alloc_condition(slot_declaration(body[1])),p,true);
     }
     bool alloc_limit(const TemplateDecl& t,const Scope* scope) {
@@ -182,7 +182,9 @@
                           const Binding* dest=nullptr) {
         const auto* n=call?expected_id(call->callee):nullptr;
         const auto* p=HeadOf(f)?HeadOf(f)->parameters[0]:static_cast<const ClassEntity*>(f->owner->entity)->templ->head->parameters[0];
-        if(!target||!n||!element_namespace(f->scope,n,alloc_.detail,3)||
+        const auto point=f->definition_ordinal;
+        if(!target||!n||!point||!target->definition_ordinal||target->definition_ordinal>=point||
+           !element_namespace(f->scope,n,alloc_.detail,3,1,point)||
            !invoke_component(n->last(),1)||n->last().identifier!=target->name||
            !selector_written_type_arg(n->last().arguments[0],p->name))return false;
         return !dest||(dest->name&&dest->next&&expected_param_name(expected_id(call->arguments[0]),dest->name)&&
@@ -264,7 +266,7 @@
         const auto* n=call?expected_id(call->callee):nullptr;
         const auto* addr=call?alloc_call(call->arguments[0],1):nullptr;
         return star.op==TokenKind::OP_STAR&&expected_param_name(expected_id(star.operand),id)&&
-            n&&plain_name(n)&&element_namespace(f->scope,n,scope,1)&&n->last().identifier==f->name&&
+            n&&plain_name(n)&&f->definition_ordinal&&element_namespace(f->scope,n,scope,1,1,f->definition_ordinal)&&n->last().identifier==f->name&&
             alloc_builtin(addr,GnuBuiltin::AddressOf)&&
             expected_param_name(expected_id(addr->arguments[0]),d->name->last().identifier);
     }
@@ -432,7 +434,7 @@
         if(!c||!c->empty||c->member_count||c->members||!c->user_declared_constructor||!c->not_aggregate||
            !w->members[11]||w->members[11]->kind!=DeclKind::Template)return false;
         const auto* p=c->templ->head->parameters[0];
-        for(unsigned i=0;i<3;++i)if(!alloc_guard(w->members[i],c->scope,p->name,true,i))return false;
+        for(unsigned i=0;i<3;++i)if(!alloc_guard(w->members[i],c->scope,p->name,true,i,c->templ->definition_ordinal))return false;
         if(!alloc_aliases(c,w,p->type,false)||!alloc_rebind(static_cast<const TemplateDecl&>(*w->members[11]),c)||
            !alloc_constructors(c,w)||!alloc_methods(c,w,p))return false;
         alloc_.type=c;return true;

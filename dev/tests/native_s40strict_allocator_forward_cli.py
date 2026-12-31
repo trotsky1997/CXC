@@ -30,6 +30,9 @@ def main():
              ("ranges-first", ranges + owner, objects), ("ranges-last", owner + ranges, objects),
              ("combined", full, place + ["_ZSt7nullopt"]),
              ("later-implicit", alloc + "namespace {}\n", []),
+             ("later-api", alloc + "namespace std {inline namespace late {}}\n", []),
+             ("later-twice", alloc + '#line 1 "test.hpp"\nnamespace std {inline namespace after {}}\n'
+                                    'namespace std {inline namespace last {}}\n', []),
              ("remapped", alloc + '#line 1 "earlier.cpp"\nnamespace {}\nnamespace {}\n', []))
     for name, src, tags in cases:
         obj, s, _ = check.compile_source(name, src + MAIN)
@@ -62,7 +65,13 @@ def main():
         reject(check, f"extra-{i}", (span + owner if i % 2 else owner + span) + suffix + MAIN)
     for i, prefix in enumerate(("namespace {}\n", '#line 999999 "later.cpp"\nnamespace {}\n')):
         reject(check, f"prior-{i}", prefix + alloc + MAIN)
-    print(len(cases), "allocator compositions,", len(additions) + 2, "ordinary-compiled refusals")
+    raw = (check.sysroot / "usr/lib/cxc/freestanding-memory/include" if check.sysroot else check.headers)
+    source = (raw / "cx/native_allocator.hpp").read_text().replace("#pragma once", "")
+    for i, marker in enumerate(("constexpr T* construct_at", "constexpr void destroy_at", "class allocator {")):
+        require(marker in source, marker)
+        start = source.rindex("template<", 0, source.index(marker))
+        reject(check, f"active-{i}", source[:start] + "inline namespace active {}\n" + source[start:] + MAIN)
+    print(len(cases), "allocator compositions,", len(additions) + 5, "ordinary-compiled refusals")
 
 
 if __name__ == "__main__":
