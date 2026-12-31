@@ -47,14 +47,14 @@
                         (kind==VA::Number&&search_word(s,K::KW_INT)));
     }
     bool view_method_type(const Binding* b,const FunctionEntity* f,const Declarator* d,bool peer,
-                          const ClassEntity* range=nullptr,bool nested=false,bool ce=true) {
+                          const ClassEntity* range=nullptr,bool nested=false,bool ce=true,unsigned deferred=0) {
         if(!f||!f->name||!b||!d||!binding_identity(b)||!same_type(b->type,f->type)||
            b->introduced_by_using||b->invisible!=peer||b->hidden||b->name!=f->name||f->c_linkage||f->explicit_object||
            f->is_virtual||f->is_consteval||f->implicit||f->destructor||f->templated!=nested||f->instantiated||
            f->primary||bool(f->templ)!=nested||f->explicit_instantiation||f->explicit_specialization||f->extern_instantiation||
            f->contracts||f->constraint_predicate||f->used||f->noreturn||f->naked||f->always_inline||f->gnu_inline||
            f->unavailable||f->overloadable||f->definition_demanded||f->demand_node||f->odr_use_observations||
-           f->demands||f->last_demand||f->instantiation!=FactState::NotStarted||f->noexcept_pending||
+           f->demands||f->last_demand||f->instantiation!=FactState::NotStarted||f->noexcept_pending!=bool(deferred)||
            f->unanalyzed_body||!f->defined||f->member==peer||graph_.asm_label(f)||graph_.symbol_attributes(f)||
            f->owner!=(range?range->scope:peer?views_.pattern->owner:views_.pattern->scope)||f->is_constexpr!=(ce&&!f->deleted)||
            f->inline_member==f->deleted||f->is_inline==f->deleted||!f->parameters||!d->name||
@@ -67,7 +67,7 @@
         if(t->kind!=TypeKind::Function||t->cv||t->variadic||t->param_count>5||
            (t->function_cv&&!cv)||(cv&&!f->has_implicit_object())||(t->param_count&&!t->params)||
            params->parameters.size!=t->param_count||params->ellipsis||params->c_prototype_star||
-           clause.kind!=DeclaratorSuffixKind::Function||clause.parameters!=params||q.size!=unsigned(cv)+f->nothrow+unsigned(range&&f->defaulted)||
+           clause.kind!=DeclaratorSuffixKind::Function||clause.parameters!=params||q.size!=unsigned(cv)+f->nothrow+unsigned(range&&f->defaulted)+deferred||
            (cv&&(q[0].kind!=FunctionQualifierKind::Cv||q[0].token!=TokenKind::KW_CONST))||
            (f->nothrow&&(q[cv].kind!=FunctionQualifierKind::Noexcept||q[cv].has_operand||q[cv].noexcept_operand)))
             return false;

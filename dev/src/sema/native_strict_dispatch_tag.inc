@@ -99,13 +99,13 @@
             !graph_.names.find(f->parameters,id.identifier)&&
             analyzer_.existing_unary_class_specialization(tag,p->type)==cls;
     }
-    bool tag_variable(const SimpleDecl& d,const Scope* owner,const TemplateDecl* td=nullptr) {
-        if(dispatch_tags_.empty()||!tag_mode(owner)||d.attributes||d.decomposition||d.declarators.size!=1||
+    bool tag_variable(const SimpleDecl& d,const Scope* owner,const TemplateDecl* td=nullptr,bool endpoint=false) {
+        if((!endpoint&&dispatch_tags_.empty())||!tag_mode(owner)||d.attributes||d.decomposition||d.declarators.size!=1||
            d.specifiers.size!=3||d.specifiers[0].kind!=DeclSpecKind::Keyword||
            d.specifiers[0].keyword!=TokenKind::KW_INLINE||d.specifiers[1].kind!=DeclSpecKind::Keyword||
            d.specifiers[1].keyword!=TokenKind::KW_CONSTEXPR||d.specifiers[2].kind!=DeclSpecKind::Name)return false;
         const auto* n=d.specifiers[2].name;
-        if(!n||n->global||n->typename_keyword||n->dependent_qualifier||n->components.size!=1||
+        if(!n||n->global||n->typename_keyword||n->dependent_qualifier||n->components.size!=1+unsigned(endpoint)||
            n->last().kind!=NameComponentKind::Identifier||n->last().template_keyword)return false;
         const auto& x=d.declarators[0];
         const auto* init=x.initializer;
@@ -126,6 +126,7 @@
            v->initializer_pending||v->throwing_initializer||v->alignment_request||v->asm_gpr||graph_.symbol_attributes(v)||
            graph_.asm_label(v)||graph_.object_alias_index.find(v)!=PointerMap::kMissing)return false;
         const auto* cls=ClassOf(v->type);
+        if(endpoint)return !td&&access_value(b,n,v,cls,list);
         const auto* tag=cls&&td&&cls->templ?cls->templ->pattern:cls;
         const auto it=dispatch_tags_.find(tag);
         if(!tag||it==dispatch_tags_.end()||it->second.variable||tag->owner!=owner||

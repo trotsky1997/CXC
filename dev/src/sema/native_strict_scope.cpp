@@ -126,6 +126,51 @@ struct NativeStrictTemplateAudit {
     }
     // Read back the exact delayed exception specification without ever
     // instantiating it or treating it as evidence of runtime nothrow.
+    static const VariableEntity* indexed_partial(const Analyzer& a,const VariableEntity* primary,
+                                                std::size_t& budget) {
+        const auto slots=a.partial_index_.capacity();
+        if(slots>budget)return nullptr;
+        budget-=slots;
+        const VariableEntity* found=nullptr;
+        const bool complete=a.partial_index_.visit_bounded(slots,[&](const SpecializationKey& key,Entity* const& e) {
+            if(!e||!key.primary)return false;
+            if(key.primary!=primary)return true;
+            if(found||key.count!=2||e->kind!=EntityKind::Variable)return false;
+            found=static_cast<const VariableEntity*>(e);
+            return found->templ&&!found->templ->next_partial;
+        });
+        return complete?found:nullptr;
+    }
+    static const VariableEntity* formed_flag(Analyzer& a,const VariableEntity* primary,
+                                              const Type* first,const Type* second) {
+        const Type* args[]={first,second};
+        auto* hit=a.specializations_.find(SpecializationKey{primary,args,second?2u:1u});
+        return hit&&*hit&&(*hit)->kind==EntityKind::Variable?static_cast<const VariableEntity*>(*hit):nullptr;
+    }
+    static bool check_alias_placeholder(const Analyzer& a,const AliasTemplateEntity* alias) {
+        const auto* c=alias->stand_in;
+        if(!c||!c->templ||!c->templ->alias_stand_in||c->templ->role!=TemplateRole::Template||
+           c->templ->definition||c->complete||c->scope||c->members||c->layout!=FactState::NotStarted||
+           c->owner!=alias->owner||c->name!=alias->name)return false;
+        const auto index=a.alias_index_.find(c);
+        return index<a.alias_facts_.size()&&a.alias_facts_[index]==alias;
+    }
+    // Only the already-interned expression can stand for a dependent
+    // decltype. A structurally similar expression is not a cache identity.
+    static const Type* existing_operand(const Analyzer& a,const syntax::Expr* expr,const Scope* scope,std::size_t& budget) {
+        const auto slots=a.decltype_placeholders_.capacity();
+        if(!expr||slots>budget)return nullptr;
+        budget-=slots;
+        const Type* result=nullptr;
+        const bool all=a.decltype_placeholders_.visit_bounded(slots,[&](const auto&,const TemplateParameterEntity* p) {
+            if(!p)return false;
+            if(p->expression!=expr||p->expression_scope!=scope)return true;
+            if(result||!p->type)return false;
+            result=p->type;
+            return true;
+        });
+        return all?result:nullptr;
+    }
     static bool pending_exception(const Analyzer& a,const FunctionEntity* f,const syntax::Expr* operand) {
         const auto i=a.noexcept_index_.find(f);
         if(i>=a.noexcepts_.size())return false;
@@ -1454,6 +1499,7 @@ class Check {
 #include "sema/native_strict_enum_bitwise.inc"
 #include "sema/native_strict_namespace_constant.inc"
 #include "sema/native_strict_borrowed_range.inc"
+#include "sema/native_strict_common_range.inc"
 #include "sema/native_strict_pair_source.inc"
 #include "sema/native_strict_mask.inc"
 #include "sema/native_strict_integral_source.inc"
@@ -3374,6 +3420,7 @@ class Check {
                    !interfaces_.declaration(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !range_.comparator(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !inert_opaque_forward(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                   !access_object(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !tag_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !tiny_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !inert_type_tag(static_cast<const ClassDecl&>(*d),item.lexical)&&
@@ -3468,7 +3515,7 @@ class Check {
                               static_cast<const VariableEntity*>(i.declared->entity)->is_thread_local)
                         tls_declaration(i.declared,i.initializer,d->location);
                     else if(i.initializer || !function(i.declared)) {
-                        if(!tag_variable(s,item.lexical)&&!namespace_constant(s,i,item.lexical)&&!private_mask(s,i)&&
+                        if(!access_variable(s,item.lexical)&&!tag_variable(s,item.lexical)&&!namespace_constant(s,i,item.lexical)&&!private_mask(s,i)&&
                            !table_declaration(s,i,item.lexical)&&!tiny_variable(s,item.lexical)&&
                            !expected_provider_layout_declaration(s,i,item.lexical))
                             unknown(d->location,"global object outside native scalar scope");
@@ -3485,6 +3532,7 @@ class Check {
                     !expected_provider_unexpected_template(td,item.lexical)&&
                     !expected_provider_primary_template(td,item.lexical)&&
                     !expected_provider_void_forward_template(td,item.lexical)&&
+                    !access_declaration(td,item.lexical)&&
                     !dormant_concept(td,item.lexical)&&
                     !sequence_declaration(td,item.lexical)&&
                     !tag_template(td,item.lexical)&&

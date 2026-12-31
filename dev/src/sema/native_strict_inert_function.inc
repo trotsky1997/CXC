@@ -21,6 +21,7 @@
            f->internal_linkage||f->c_linkage||f->builtin!=BuiltinFunction::None||!explicit_abi_supported(f)||
            f->owner!=owner||!f->name||b->name!=f->name||b->kind!=BindingKind::Function||
            b->declared_in!=owner||b->introduced_by_using||b->hidden||b->invisible||!same_type(b->type,f->type))return false;
+        if(endpoint(t,d,f))return true;
         const bool conversion=f&&sequence_.phase==Sequence::Complete&&!extent_readers_.empty()&&
             f->type&&f->type->element==analyzer_.auto_placeholder()&&
             f->type->param_count&&f->type->params&&f->type->params[0]&&reference(f->type->params[0])&&
@@ -96,7 +97,7 @@
             default_probes_.contains(f->primary)||default_probes_.contains(PatternOf(f)));
     }
     bool inert_function_demand(const FunctionEntity* f) const {
-        return loan_demand(f)||extent_access_demand(f)||range_.selected(f)||invocation_demand(f)||default_observer_demand(f)||(!inert_functions_.empty()&&(inert_functions_.contains(f)||
+        return access_demand(f)||loan_demand(f)||extent_access_demand(f)||range_.selected(f)||invocation_demand(f)||default_observer_demand(f)||(!inert_functions_.empty()&&(inert_functions_.contains(f)||
             inert_functions_.contains(f->primary)||inert_functions_.contains(PatternOf(f))));
     }
     bool audit_inert_functions() {
@@ -112,6 +113,9 @@
         if(!audit_dormant_concepts())return false;
         if(!complete_tags()) {
             unknown(UINT32_MAX,"incomplete or demanded dispatch tag declaration");return false;
+        }
+        if(!access_finish()) {
+            unknown(UINT32_MAX,"unproved endpoint overload set or extra dependent access");return false;
         }
         if(!complete_elements()) {
             unknown(UINT32_MAX,"incomplete declaration-only element transformation");return false;
@@ -229,6 +233,7 @@
         bool valid_range=true,valid_sequence=true,valid_forward=true,valid_slot=true,valid_allocator=true,valid_optional=true;
         const auto check_traits=[&](const SpecializationKey& key,const Entity* entity) {
             if(up_.callback&&!up_instance(key,entity)){valid_unique=false;return false;}
+            if(access_demand(key.primary)||access_demand(entity)){valid_loan=false;return false;}
             if(opt_.primary&&opt_specialization(key,entity)){valid_optional=false;return false;}
             if(!alloc_instance(key,entity)){valid_allocator=false;return false;}
             if(slot_specialization(key,entity)){valid_slot=false;return false;}
@@ -241,7 +246,8 @@
             valid_elements=element_instance(key,entity);
             valid_traits=iterator_traits_.empty()||iterator_traits_instance(key,entity);
             valid_guard=integral_guards_.empty()||integral_guard_instance(key,entity);
-            valid_shape=!has_shape_declarations()||shape_instance(key,entity);
+            valid_shape=access_.requests.contains(entity)?access_key(key,entity):
+                !has_shape_declarations()||shape_instance(key,entity);
             return valid_forward&&valid_sequence&&valid_range&&valid_tag&&valid_elements&&valid_traits&&valid_guard&&valid_shape&&
                 (numeric_instance(key,entity)||comparison_limits(key,entity));
         };
@@ -296,6 +302,9 @@
         }
         if(!numeric_projections_.empty()) {
             unknown(UINT32_MAX,"unverified projection of arithmetic traits");return false;
+        }
+        if(!access_.requests.empty()) {
+            unknown(UINT32_MAX,"missing range formation during specialization audit");return false;
         }
         if(!loan_finish()) {
             unknown(UINT32_MAX,"missing borrowed-range declaration or dependent request");return false;
