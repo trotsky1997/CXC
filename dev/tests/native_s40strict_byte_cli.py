@@ -83,6 +83,17 @@ def altered_reports(s):
     yield {k: v for k, v in s.items() if not k.startswith("byteUnit")}
     for key in ("byteUnitUnknown", "pairPhysicalVerified", "integralPhysicalVerified"):
         yield {**s, key: True}
+    # Ordinary local words share the read-only section with byte literals.
+    # Dropping them or assigning the same symbols to another constant role
+    # must fail even when the relocation and function counts are intact.
+    words = s["privateUnsigned"]
+    base = {k: v for k, v in s.items() if not k.startswith("privateUnsigned")}
+    yield base
+    yield {**base, "privateUnsignedVerified": 0, "privateUnsigned": []}
+    yield {**s, "privateUnsignedVerified": len(words) - 1}
+    for role in ("orderingBytes", "booleanMembers", "inlineTags", "inlineExtents", "inlineConstants", "privateMasks"):
+        yield {**base, role + "Verified": len(words), role: words}
+        yield {**s, role + "Verified": 0, role: []}
     for key in ("machinePrunedFunctions", "machineCodeBytes", "machineInstructions", "machineBranchChecks",
                 "sourceFunctionsChecked", "abiCalls", "machineRelocationChecks", "abiStackArguments",
                 "abiParameterChecks", "abiStackArgumentBytes", "abiRegisterArguments"):

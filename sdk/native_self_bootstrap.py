@@ -779,11 +779,15 @@ BYTE_UNIT_FIELDS=(
 
 
 def _checked_byte_evidence(s):
+    # The byte-unit ledger owns the literal pool as well as the local
+    # unsigned words. The machine reader reconciles every pool byte.
+    if not s.get("privateUnsigned") or "privateUnsignedVerified" not in s:
+        return False
     fields={k[8:] for k in s if k.startswith("byteUnit")}
     if (fields!={*BYTE_UNIT_FIELDS,"PhysicalVerified","Functions","Literals","References"} or
             s["byteUnitPhysicalVerified"] is not True or not checked_pair_evidence(s) or any(k.startswith(("integral","pair")) or
             k in ("emptyTranslationUnit","emptyLowIR","emptyObject","inlineConstants","inlineExtents","inlineTags","privateMasks",
-                  "privateUnsigned","orderingBytes","constantObjectBodies","booleanMembers")
+                  "orderingBytes","constantObjectBodies","booleanMembers")
             for k in s)):
         return False
     common=("functions initializedFunctions sourceFunctionsChecked constantOnlyFunctions abiCalls abiFunctions "
@@ -975,7 +979,7 @@ def _byte_code_sites(functions):
 def _byte_machine_elf(sections,labels,symbols,name_of,read,s,wanted,tab,first,strings,shstr):
     names,references=_byte_ledger(s)
     if (not wanted or names.keys()&wanted.keys() or len(symbols)//24>len(names)+len(wanted)+6 or
-            any(width!=4 or not local for width,_,local in wanted.values())):
+            any(width!=4 or not local or tag for width,_,local,tag in wanted.values())):
         return False
     groups,reloc,texts,pool=_byte_sections(sections,labels,read,s,tab,strings,shstr)
     functions={}
