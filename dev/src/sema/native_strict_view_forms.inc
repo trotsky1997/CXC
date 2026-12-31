@@ -189,7 +189,7 @@
         return true;
     }
     bool view_finish() {
-        if(writer_instances_.size()!=writer_keys_.size())return false;
+        if(!emission_complete()||writer_instances_.size()+emit_instances_.size()!=writer_keys_.size())return false;
         if(!views_.primary)return true;
         if(!views_.pattern||!views_.dependent_seen||!view_policy_base())return false;
         for(unsigned i=0;i<5;++i) {

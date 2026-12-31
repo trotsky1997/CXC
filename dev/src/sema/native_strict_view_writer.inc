@@ -351,15 +351,16 @@
            d.specifiers.size!=2||!search_word(d.specifiers[0],K::KW_INLINE)||!search_word(d.specifiers[1],K::KW_VOID)||
            !d.declarator->pointers.empty()||d.body.body->items.size!=2||f->type->param_count!=2||
            !IsVoid(f->type->element)||!search_type(f->type->params[0],SearchType::Mutable)||
-           !same_type(f->type->params[1],views_.width))return false;
+           !checked_type(f->type->params[1]))return false;
+        const bool emitter=f->type->params[1]->kind==TypeKind::LValueReference;
         const auto* a=f->scope->bindings;
         const auto* b=a?a->next:nullptr;
         const auto* cursor=f->parameters->parameters[0];
         const auto* count=f->parameters->parameters[1];
         if(!b||b->next||!cursor||!count||cursor->default_argument||count->default_argument||
-           cursor->explicit_object||count->explicit_object||cursor->specifiers.size!=1||count->specifiers.size!=1||
-           !search_word(cursor->specifiers[0],K::KW_CHAR)||!unit_size_name(count->specifiers[0],scope,b->type)||
-           !cast_reference_declarator(cursor->declarator,K::OP_STAR,false,false)||!search_scalar_declarator(count->declarator)||
+           cursor->explicit_object||count->explicit_object||cursor->specifiers.size!=1||
+           !search_word(cursor->specifiers[0],K::KW_CHAR)||
+           !cast_reference_declarator(cursor->declarator,K::OP_STAR,false,false)||!count->declarator||
            !expected_param_name(cursor->declarator->name,a->name)||!expected_param_name(count->declarator->name,b->name)||
            !exchange_parameter(f->scope,a,a->name,f->type->params[0])||
            !exchange_parameter(f->scope,b,b->name,f->type->params[1]))return false;
@@ -372,23 +373,31 @@
         const auto* sink=writer_variable(&x);
         const auto* expr=search_expr(d.body.body->items[1]);
         const auto* target=writer_selected(expr);
-        const auto* call=writer_call(expr,2,target);
-        const auto* name=call?expected_id(call->callee):nullptr;
-        if(!sink||!target||!call||!name||!plain_name(name)||name->last().identifier!=target->name||
-           name->components.size>5||name->components.size<2||
-           !element_namespace(sink->owner,name,target->owner,name->components.size-1)||
+        const auto* call=writer_call(expr,emitter?1:2,target);
+        if(!sink||!target||!call||!writer_id(call->arguments[0],sink,true)||
            !probe_name(x.declarator,x.declared,sink->owner,false)||!enclosing_scope(f->scope,sink->owner)||
-           !writer_id(call->arguments[0],sink,true)||!writer_id(call->arguments[1],b->entity,true)||
-           !writer_scalar(call->arguments[1],LvalueTransform::LvalueToRvalue)||
-           call->callee->facts->entity!=target||call->callee->facts->conversion||!explicit_abi_supported(target))return false;
+           call->callee->facts->entity!=target||!explicit_abi_supported(target))return false;
+        if(emitter) {
+            if(!emit_projection(f,b,*call,target))return false;
+        } else {
+            const auto* name=expected_id(call->callee);
+            if(!name||!plain_name(name)||name->last().identifier!=target->name||
+               name->components.size>5||name->components.size<2||call->callee->facts->conversion||
+               !element_namespace(sink->owner,name,target->owner,name->components.size-1)||
+               !same_type(f->type->params[1],views_.width)||count->specifiers.size!=1||
+               !unit_size_name(count->specifiers[0],scope,b->type)||!search_scalar_declarator(count->declarator)||
+               !writer_id(call->arguments[1],b->entity,true)||
+               !writer_scalar(call->arguments[1],LvalueTransform::LvalueToRvalue))return false;
+        }
         const auto* callback=writer_sink(x,sink,a->entity);
-        return callback&&writer_enroll(target,callback,sink->type)&&view_roots_.emplace(f,target).second;
+        return callback&&(emitter?emit_enroll(target,callback,sink->type):writer_enroll(target,callback,sink->type))&&
+            view_roots_.emplace(f,target).second;
     }
     bool writer_instance(const SpecializationKey& k,const Entity* e) {
         if(writers_.empty()||!k.primary||k.primary->kind!=EntityKind::Function||
-           !writers_.contains(static_cast<const FunctionEntity*>(k.primary)))return true;
+           (!writers_.contains(static_cast<const FunctionEntity*>(k.primary))&&k.primary!=emit_.pattern))return true;
         if(!e||e->kind!=EntityKind::Function)return false;
         const auto* f=static_cast<const FunctionEntity*>(e);
-        return writer_instances_.contains(f)&&f->primary==k.primary&&k.count==1&&
+        return (writer_instances_.contains(f)||emit_instances_.contains(f))&&f->primary==k.primary&&k.count==1&&
             ArgumentsOf(f)==k.arguments&&writer_keys_.insert(f).second;
     }

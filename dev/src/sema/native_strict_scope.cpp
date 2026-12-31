@@ -689,11 +689,13 @@ class Check {
         return true;
     }
     bool check_opaque_demand(const FunctionEntity* f) {
-        if(inert_opaque_classes_.empty()&&type_tags_.empty()&&iterator_traits_.empty()&&!interfaces_.active()&&!forwards_.active())return true;
+        if(inert_opaque_classes_.empty()&&type_tags_.empty()&&iterator_traits_.empty()&&
+           !interfaces_.active()&&!forwards_.active()&&!emit_.digits)return true;
         if(!inert_opaque_classes_.empty())++out_.sdk_inert_opaque_demand_checks;
         bool declaration_only=false,interface_type=false;
         const auto blocked=[&](const ClassEntity* c) {
-            interface_type=interfaces_.contains(c)||forwards_.contains(c)||unit_family_class(c)||view_family(c);
+            interface_type=interfaces_.contains(c)||forwards_.contains(c)||unit_family_class(c)||view_family(c)||
+                (c&&(c==emit_.digits||c==emit_.record));
             declaration_only=type_tags_.contains(c)||iterator_traits_.contains(c)||
                 (c&&c->templ&&iterator_traits_.contains(c->templ->pattern));
             return declaration_only||inert_opaque_classes_.contains(c)||interface_type;
@@ -1376,6 +1378,7 @@ class Check {
 #include "sema/native_strict_view_forms.inc"
 #include "sema/native_strict_view_realization.inc"
 #include "sema/native_strict_view_writer.inc"
+#include "sema/native_strict_view_emitter.inc"
 #include "sema/native_strict_dormant_search.inc"
 #include "sema/native_strict_dormant_table.inc"
 #include "sema/native_strict_dormant_text.inc"
@@ -3300,6 +3303,7 @@ class Check {
             }
             case DeclKind::Class:
                 if(!slot_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                   !emit_record(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !interfaces_.declaration(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !range_.comparator(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !inert_opaque_forward(static_cast<const ClassDecl&>(*d),item.lexical)&&
