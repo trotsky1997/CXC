@@ -119,6 +119,7 @@ struct NativeStrictScopeResult
     NativeStrictBytePlan bytes;
     std::vector<const FunctionEntity*> checked_static_members;
     // An exact, closed family of checked but non-executable definitions.
+    std::vector<const FunctionEntity*> unused_terminators;
     std::vector<const FunctionEntity*> inline_owner_functions;
     std::size_t inline_owner_classes=0,inline_owner_instances=0,inline_owner_calls=0;
     std::vector<const FunctionEntity*> dormant_predicates;

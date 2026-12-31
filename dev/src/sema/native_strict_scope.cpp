@@ -1369,6 +1369,7 @@ class Check {
 #include "sema/native_strict_dormant_text.inc"
 #include "sema/native_strict_dormant_predicates.inc"
 #include "sema/native_strict_inline_owner.inc"
+#include "sema/native_strict_unused_noreturn.inc"
 #include "sema/native_strict_enum_bitwise.inc"
 #include "sema/native_strict_namespace_constant.inc"
 #include "sema/native_strict_pair_source.inc"
@@ -3375,7 +3376,7 @@ class Check {
                            !expected_provider_layout_declaration(s,i,item.lexical))
                             unknown(d->location,"global object outside native scalar scope");
                     }
-                    else if(!explicit_abi_supported(function(i.declared)))
+                    else if(!explicit_abi_supported(function(i.declared))&&!unused_terminator(s,i,item.lexical))
                         unknown(d->location,"explicit function ABI/interposition contract outside closed Native scope");
                 }
                 break;

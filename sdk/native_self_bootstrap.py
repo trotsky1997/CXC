@@ -1351,8 +1351,14 @@ def checked_inline_storage(s):
     return (classes>0 and classes+instances<functions==absent<=4096 and
             instances<=calls<=1<<19)
 
+def checked_unused_terminators(s):
+    fields=("unusedNoreturnDeclarations","unusedNoreturnAbsent")
+    keys={k for k in s if k.startswith("unusedNoreturn")}
+    return (not keys or (keys==set(fields) and "emptyTranslationUnit" not in s and
+            all(type(s[k]) is int for k in fields) and 0<s[fields[0]]==s[fields[1]]<=1<<18))
+
 def checked_evidence(policy,s,diag,dep,source,obj):
-    if not checked_inline_storage(s):
+    if not checked_inline_storage(s) or not checked_unused_terminators(s):
         return False
     if (policy["schema"]!="cxc.native.safety.v1" or policy["backend"]!="native" or
             policy["frontend"]!="CXCfronted" or policy["scope"]!="native-runtime-scope-v1" or
