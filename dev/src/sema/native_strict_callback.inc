@@ -9,6 +9,24 @@
         const Identifier* type[2]{};
         const CompoundItems* body=nullptr;
     };
+    struct CallbackAdapter {
+        const ClassEntity* cls=nullptr;
+        const Identifier* name=nullptr;
+        CallbackMethod method[13]{};
+        bool editor=false,ready=false;
+    };
+    struct CallbackClients {
+        const ClassEntity *primary=nullptr,*storage=nullptr,*failure=nullptr;
+        CallbackAdapter parser,editor;
+        const AliasTemplateEntity* cvref=nullptr;
+        const Type* value=nullptr;
+        const ClassEntity* guards[5]{};
+        const Expr* query=nullptr;
+        const ClassEntity *result=nullptr,*transform=nullptr;
+        unsigned mask=0,location=0;
+        std::unordered_set<const Entity*> constraints;
+        bool key=false;
+    } clients_;
     struct Callback {
         const Scope* rt=nullptr;
         const ClassEntity *primary=nullptr,*partial=nullptr,*storage=nullptr,*client=nullptr;
@@ -23,7 +41,8 @@
         bool storage_ready=false,client_ready=false;
     } callback_;
     bool callback_identity(const ClassEntity* c) const {
-        return c&&(c==callback_.primary||c==callback_.partial||c==callback_.storage||c==callback_.client);
+        return c&&(c==clients_.primary||c==clients_.parser.cls||c==clients_.editor.cls||
+            c==callback_.primary||c==callback_.partial||c==callback_.storage||c==callback_.client);
     }
     bool callback_related(const FunctionEntity* f) const {
         if(!f||!callback_.primary)return false;
@@ -131,7 +150,7 @@
         return true;
     }
     enum class CallbackType { None,Void,Bool,Int,BoolRef,Null,Ptr,Read,Storage,Invoke,Event,Context,
-                              Self,Other,Move,Target,Forward };
+                              Self,Other,Move,Target,Forward,Text,Input };
     // Every parameter is checked twice, first as the declaration writes
     // it, then as the actual type selected in this particular class.
     bool callback_type(CallbackType role,const ClassEntity* c,const Type* type,
@@ -139,8 +158,8 @@
                        bool is_static=false,const TemplateParameterEntity* parameter=nullptr) {
         using R=CallbackType;using K=TokenKind;
         const auto& cb=callback_;
-        const bool cv=role==R::Read||role==R::Other||role==R::Target;
-        const bool ptr=role==R::Ptr||role==R::Read;
+        const bool cv=role==R::Input||role==R::Read||role==R::Other||role==R::Target;
+        const bool ptr=role==R::Input||role==R::Ptr||role==R::Read;
         const bool move=role==R::Move||role==R::Forward;
         const bool ref=role==R::Storage||role==R::BoolRef||role==R::Context||role==R::Target||
                        role==R::Other||role==R::Self||move;
@@ -171,6 +190,9 @@
             const auto* b=cb.types[role==R::Storage];
             return b&&view_named(s,b->name)&&same_type(type,b->type);
         }
+        case R::Text:return text_owner_.alias&&text_owner_.narrow&&
+            view_named(s,text_owner_.alias->name)&&same_type(type,text_owner_.narrow->type);
+        case R::Input:
         case R::Context:case R::Event:
             parameter=c->templ->head->parameters[role==R::Context];
             [[fallthrough]];
@@ -286,27 +308,32 @@
     }
     bool callback_method(bool client,unsigned i,CallbackType result,CallbackType first=CallbackType::None,
                          CallbackType second=CallbackType::None,CallbackType third=CallbackType::None,
-                         CallbackType fourth=CallbackType::None) {
+                         CallbackType fourth=CallbackType::None,CallbackAdapter* adapter=nullptr) {
         using R=CallbackType;using K=TokenKind;
-        const auto* c=client?callback_.client:callback_.storage;
-        auto& row=client?callback_.call[i]:callback_.owner[i];
+        const auto* c=adapter?adapter->cls:client?callback_.client:callback_.storage;
+        auto& row=adapter?adapter->method[i]:client?callback_.call[i]:callback_.owner[i];
         const auto* item=c->templ->definition->members[i];
-        const unsigned hcount=client?(i==4?2:i==3||i==15||i==16):(i==18?2:i<=13);
-        const bool stat=client?i==3:i<=13;
-        const bool def=client&&(i==6||i==8||i==9);
-        const bool del=client?(i==10||i==11):(i==22||i==23);
-        const bool ctor=client?(i>=6&&i<=9):(i==20||i==21||i==25||i==26);
-        const bool dtor=!client&&i==24;
-        const bool conversion=i==(client?12:27);
-        const bool cv=conversion||(client?i==17:i==16||i==17);
-        const bool pending=client&&(i==3||i==17);
+        const bool editor=adapter&&adapter->editor;
+        const bool receiver=adapter&&i==(editor?9u:10u);
+        const bool invoke=adapter&&i==(editor?11u:12u);
+        const bool stat=adapter?editor&&i==1:client?i==3:i<=13;
+        const unsigned hcount=adapter?(stat||receiver):client?(i==4?2:i==3||i==15||i==16):(i==18?2:i<=13);
+        const bool def=adapter?i==3||(editor?(i==5||i==6):i==9):client&&(i==6||i==8||i==9);
+        const bool del=adapter?(i==7||i==8):client?(i==10||i==11):(i==22||i==23);
+        const bool ctor=adapter?((i>=3&&i<=6)||receiver):client?(i>=6&&i<=9):(i==20||i==21||i==25||i==26);
+        const bool dtor=adapter?!editor&&i==9:!client&&i==24;
+        const bool conversion=adapter?i==(editor?10u:11u):i==(client?12:27);
+        const bool cv=adapter?(conversion||invoke):conversion||(client?i==17:i==16||i==17);
+        const bool pending=!adapter&&client&&(i==3||i==17);
         const bool special=ctor||dtor||conversion;
-        const auto access=client?(i<5?Access::Private:Access::Public):
+        const bool exception=!del&&!(adapter&&(stat||invoke));
+        const bool initialized=adapter?!editor&&(i==5||i==6):!client&&ctor;
+        const auto access=adapter?(stat?Access::Private:Access::Public):client?(i<5?Access::Private:Access::Public):
             i<15?Access::Private:i<19?Access::Protected:Access::Public;
         const R args[]={first,second,third,fourth};
         unsigned count=0;
         while(count<4&&args[count]!=R::None)++count;
-        if(!item||!step(item->location)||(hcount&&item->kind!=DeclKind::Template))return false;
+        if(!item||!step(item->location)||(hcount&&item->kind!=(receiver?DeclKind::ConstrainedTemplate:DeclKind::Template)))return false;
         const auto* td=hcount?static_cast<const TemplateDecl*>(item):nullptr;
         if(td)item=td->declaration;
         if(!item||item->kind!=(del?DeclKind::Simple:special?DeclKind::SpecialMember:DeclKind::Function))return false;
@@ -325,9 +352,9 @@
            b->name!=f->name||!same_type(t,b->type)||!checked_type(t)||f->owner!=c->scope||
            !f->member||f->implicit||!f->defined||f->is_virtual||f->explicit_object||f->is_static!=stat||
            f->constructor!=ctor||f->destructor!=dtor||f->conversion!=conversion||f->is_explicit!=conversion||
-           f->is_operator!=del||f->defaulted!=def||f->deleted!=del||f->is_inline==del||f->inline_member==del||
+           f->is_operator!=(del||invoke)||f->defaulted!=def||f->deleted!=del||f->is_inline==del||f->inline_member==del||
            f->templated!=bool(td)||bool(f->templ)!=bool(td)||f->is_constexpr||f->is_consteval||
-           f->nothrow!=(!del&&!pending)||f->exception_spec==del||f->noexcept_pending!=pending||
+           f->nothrow!=(exception&&!pending)||f->exception_spec!=exception||f->noexcept_pending!=pending||
            f->instantiated||f->primary||f->explicit_instantiation||f->extern_instantiation||f->explicit_specialization||
            f->instantiation!=FactState::NotStarted||f->default_arguments||f->contracts||f->constraint_predicate||
            f->used||f->definition_demanded||f->odr_use_observations||f->demand_node||f->demands||f->last_demand||
@@ -340,8 +367,8 @@
             const auto* h=HeadOf(f);
             const auto* s=f->template_parameters;
             if(!s||s->parent!=c->scope||!td->parameters||td->parameters->parameters.size!=hcount||
-               TemplateConstraint(*td)||!h||h->count!=hcount||h->trailing_pack!=hcount||
-               !shape_pattern_head(*td,h,s,c->scope,c->scope))return false;
+               bool(TemplateConstraint(*td))!=receiver||!h||h->count!=hcount||h->trailing_pack!=hcount||
+               (receiver?!client_constraint(c,f,*td):!shape_pattern_head(*td,h,s,c->scope,c->scope)))return false;
             for(unsigned j=0;j<hcount;++j) {
                 const auto* p=h->parameters[j];
                 if(!p||p->depth!=1||!p->name||graph_.names.find(c->scope,p->name))return false;
@@ -352,8 +379,8 @@
         const auto& q=sig.qualifiers;
         const auto& specs=del?gone->specifiers:special?sm->specifiers:d->specifiers;
         if(sig.kind!=DeclaratorSuffixKind::Function||sig.parameters!=f->parameters||RequiresClause(&sig)||
-           q.size!=unsigned(cv)+unsigned(!del)||(cv&&(q[0].kind!=FunctionQualifierKind::Cv||q[0].token!=K::KW_CONST))||
-           (!del&&(q[cv].kind!=FunctionQualifierKind::Noexcept||q[cv].has_operand!=pending||
+           q.size!=unsigned(cv)+unsigned(exception)||(cv&&(q[0].kind!=FunctionQualifierKind::Cv||q[0].token!=K::KW_CONST))||
+           (exception&&(q[cv].kind!=FunctionQualifierKind::Noexcept||q[cv].has_operand!=pending||
              (pending?!iterator_id(q[cv].noexcept_operand,c->templ->head->parameters[2]->name):
                       bool(q[cv].noexcept_operand))))||a->name->qualified()||a->name->components.size!=1||
            a->name->typename_keyword||(d&&d->attributes)||(sm&&sm->attributes))return false;
@@ -368,8 +395,8 @@
             }else if(!IsVoid(t->element)||(ctor?!expected_param_name(sm->name,c->name):
                 name.kind!=NameComponentKind::Destructor||name.destructor_decltype||name.identifier!=c->name))return false;
         }else {
-            if(del?(name.kind!=NameComponentKind::Operator||name.op!=K::OP_ASS||name.alternative||
-                    f->operator_token!=K::OP_ASS||name.template_keyword||name.has_arguments):
+            if((del||invoke)?(name.kind!=NameComponentKind::Operator||name.op!=(del?K::OP_ASS:K::OP_LPAREN)||name.alternative||
+                    f->operator_token!=name.op||name.template_keyword||name.has_arguments):
                    !expected_param_name(a->name,f->name))return false;
             if(!callback_type(result,c,t->element,specs,a,true,stat))return false;
         }
@@ -379,7 +406,7 @@
                !init->arguments.empty()||f->body||f->scope||f->deletion_diagnostic)return false;
         }else {
             if(!f->body||f->body!=(special?&sm->body:&d->body)||!f->body->body||f->body->try_block||
-               bool(f->body->ctor_initializer)!=(!client&&ctor)||f->body->reserved_call||!f->scope||
+               bool(f->body->ctor_initializer)!=initialized||f->body->reserved_call||!f->scope||
                f->scope->kind!=ScopeKind::Function||f->scope->entity!=f||f->scope->directives||
                f->scope->parent!=(td?f->template_parameters:c->scope)||f->definition_location!=item->location+1)return false;
             row.body=&f->body->body->items;
@@ -502,7 +529,7 @@
         auto& cb=callback_;
         const auto& d=static_cast<const AliasDecl&>(*td.declaration);
         const auto* alias=endpoint_alias(d,home,2);
-        if(!alias||alias->stand_in||alias->head->alias_requests||!alias->type||
+        if(!alias||alias->stand_in||alias->head->alias_requests>1||!alias->type||
            alias->type->kind!=TypeKind::Class||alias->type->cv)return false;
         const auto* h=alias->head;
         const auto* s=h->parameters[0]->owner;
@@ -540,6 +567,7 @@
            cb.slot->templ->specialization_location!=cb.slot_location)return false;
         return true;
     }
+#include "sema/native_strict_callback_client.inc"
     bool callback_declaration(const TemplateDecl& td,const Scope* home) {
         if(!slot_.owner||td.kind!=DeclKind::Template||!tag_mode(home)||!td.declaration||
            !td.parameters||TemplateConstraint(td))return false;
@@ -549,6 +577,7 @@
         if(td.declaration->kind!=DeclKind::Class)return false;
         const auto& d=static_cast<const ClassDecl&>(*td.declaration);
         const auto* w=d.specifier.kind==DeclSpecKind::Class?d.specifier.class_specifier:nullptr;
+        if(cb.forwarding&&callback_client(td,home,d.specifier))return true;
         if(!w||!step(td.location))return false;
         if(!cb.primary)return home->parent==slot_.owner->owner&&callback_guard(td,home,w);
         if(!cb.partial)return home==cb.primary->owner&&callback_width(td,home,w);
@@ -565,6 +594,14 @@
         const auto* primary=key.primary->kind==EntityKind::Class?static_cast<const ClassEntity*>(key.primary):nullptr;
         if(entity->kind==EntityKind::Function&&callback_related(static_cast<const FunctionEntity*>(entity)))return false;
         if(key.primary->kind==EntityKind::Function&&callback_related(static_cast<const FunctionEntity*>(key.primary)))return false;
+        if(!client_key(target,key))return false;
+        if(target&&target==clients_.storage) {
+            const auto* f=target->templ;
+            if(clients_.key||!f||key.primary!=cb.storage||key.count!=1||key.arguments!=f->arguments||
+               f->dependent_repeats!=1)return false;
+            clients_.key=true;
+            return true;
+        }
         if(target&&target==cb.check)return wide_string_keys(key,target,cb.keys);
         const ClassEntity* forms[]={cb.width,cb.slot,cb.base,cb.alias,cb.throwing};
         for(unsigned i=0;i<5;++i)if(target&&target==forms[i]) {
@@ -581,7 +618,7 @@
     bool callback_finish() {
         const auto& cb=callback_;
         if(!cb.primary)return true;
-        if(!cb.partial||!cb.storage_ready||!cb.client_ready||!cb.forwarding||cb.keys!=127)return false;
+        if(!cb.partial||!cb.storage_ready||!cb.client_ready||!cb.forwarding||cb.keys!=127||!client_finish())return false;
         out_.lookup_identity_checks+=7;
         return true;
     }
