@@ -4,12 +4,12 @@
 // checked entity and its actual inherited static constexpr bool, not a name.
     std::unordered_map<const ClassEntity*,const Binding*> builtin_transforms_;
     bool has_shape_declarations() const {
-        return !inert_shape_predicates_.empty()||!inert_shape_values_.empty()||!builtin_transforms_.empty()||
+        return !fixed_storages_.empty()||!inert_shape_predicates_.empty()||!inert_shape_values_.empty()||!builtin_transforms_.empty()||
             !enum_selectors_.empty()||!common_heads_.empty()||!common_selectors_.empty()||!integer_maps_.empty()||
             !invoke_selectors_.empty();
     }
     bool shape_primary(const ClassEntity* primary) const {
-        return inert_shape_predicates_.contains(primary)||builtin_transforms_.contains(primary)||
+        return fixed_storages_.contains(primary)||inert_shape_predicates_.contains(primary)||builtin_transforms_.contains(primary)||
             enum_selectors_.contains(primary)||enum_wrappers_.contains(primary)||
             common_heads_.contains(primary)||common_selectors_.contains(primary)||
             integer_maps_.contains(primary)||integer_wrappers_.contains(primary)||

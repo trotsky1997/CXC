@@ -160,7 +160,8 @@
             return nullptr;
         return &d->suffixes[0];
     }
-    bool element_array(const TemplateDecl& t,const ClassEntity* c,const DeclaratorSuffix& suffix,const Type* type) {
+    bool element_array(const TemplateDecl& t,const ClassEntity* c,const DeclaratorSuffix& suffix,const Type* type,
+                       bool member=false) {
         const auto* h=c->templ->head;
         if(suffix.kind!=DeclaratorSuffixKind::Array||suffix.array_cv||suffix.array_static||suffix.array_star||
            type->runtime_array()||type->has_array_bound()||type->c_variably_modified||h->trailing_pack!=h->count)
@@ -179,7 +180,8 @@
         const auto* b=e?e->value:nullptr;
         return b&&b->entity==p&&b->declared_in==p->owner&&b->kind==BindingKind::TemplateValue&&
             same_type(b->type,p->value_type)&&placeholder->named==p->canonical&&
-            placeholder->expression==suffix.bound&&placeholder->expression_scope==p->owner;
+            placeholder->expression==suffix.bound&&placeholder->expression_scope==(member?c->scope:p->owner)&&
+            (!member||element_lookup(c->scope,p->owner,p->name,t.location));
     }
     static bool element_function_syntax(const DeclaratorSuffix& suffix,const Identifier* pack,bool nt) {
         const auto* params=suffix.parameters;

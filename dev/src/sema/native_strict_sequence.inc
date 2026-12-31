@@ -25,8 +25,10 @@
         const TemplateParameterEntity* condition=nullptr;
         std::unordered_map<const ClassEntity*,unsigned> expected;
     } sequence_;
+    enum class IndexKind { Declared,Sequence,Storage };
     bool sequence_head(const TemplateDecl& t,const TemplateHead* h,const Scope* owner,
-                       unsigned type_count,bool extent,bool test,bool pack,bool indices=false) {
+                       unsigned type_count,bool extent,bool test,bool pack,
+                       IndexKind indices=IndexKind::Declared) {
         const auto size=type_count+extent+test+pack;
         if(!size||!h||!isolated_at(owner,h->ordinal)||!h->parameters||h->count!=size||t.parameters->parameters.size!=size||
            h->trailing_pack!=size-unsigned(pack)||!NativeStrictTemplateAudit::unconstrained(analyzer_,h))return false;
@@ -53,8 +55,8 @@
                    !b||b->kind!=BindingKind::TemplateValue||b->entity!=p||b->declared_in!=scope||
                    !same_type(b->type,p->value_type))return false;
                 const auto* n=w->specifiers[0].name;
-                if(indices) {
-                    if(!sequence_index_type(n,scope,owner,h->ordinal,p->value_type))return false;
+                if(indices!=IndexKind::Declared) {
+                    if(!sequence_index_type(n,scope,owner,h->ordinal,p->value_type,indices))return false;
                 }else if(type_count) {
                     if(!expected_param_name(n,h->parameters[0]->name)||!same_type(p->value_type,h->parameters[0]->type))return false;
                 }else if(!sequence_size(n,p->value_type,scope,owner))return false;

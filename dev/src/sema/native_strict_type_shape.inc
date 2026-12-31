@@ -3,10 +3,13 @@
 // Keep the checked concrete trivial-copy and value-read rules separate.
     std::unordered_map<const ClassEntity*,const ClassEntity*> inert_shape_predicates_;
     std::unordered_set<const VariableEntity*> inert_shape_values_;
+#include "sema/native_strict_fixed_storage.inc"
     bool inert_shape_predicate(const TemplateDecl& t,const Scope* owner) {
         if(summaries_||unexpected_enrolled_||expected_provider_witness_||allocation_role_||analyzer_.c_source()||
            !owner||owner->kind!=ScopeKind::Namespace||t.kind!=DeclKind::Template||!t.declaration||!t.parameters||
            t.parameters->parameters.empty()||t.parameters->parameters.size>3)return false;
+        if(t.declaration->kind==DeclKind::Class&&fixed_storage_declaration(t,owner))return true;
+        if(t.declaration->kind==DeclKind::Alias&&fixed_storage_projection(t,owner))return true;
         if(t.declaration->kind==DeclKind::Class&&common_pair_declaration(t,owner))return true;
         if(t.parameters->parameters.size>2)return false;
         if(t.declaration->kind==DeclKind::Class)return type_only_template(t,owner)||
@@ -110,6 +113,7 @@
         const auto* c=entity->kind==EntityKind::Class?static_cast<const ClassEntity*>(entity):nullptr;
         const auto* f=c?c->templ:nullptr;
         const auto* primary=key.primary->kind==EntityKind::Class?static_cast<const ClassEntity*>(key.primary):nullptr;
+        if(fixed_storages_.contains(primary))return fixed_storage_instance(key,c,primary);
         if(!shape_primary(primary))return !f||!shape_primary(f->pattern);
         if(integer_specializations_.contains(c))return f&&f->pattern==primary&&key.count==1&&key.arguments&&
             same_type(key.arguments[0],f->arguments[0]);

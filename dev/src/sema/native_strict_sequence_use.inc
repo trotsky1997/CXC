@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Resolve a sequence consumer where it is written. The role of its
 // provider is fixed by sequence_declaration, never by its spelling.
-    bool sequence_index_type(const Name* n,const Scope* lexical,const Scope* owner,unsigned limit,const Type* t) {
-        if(!same_type(t,sequence_.size)||!plain_name(n))return false;
+    bool sequence_index_type(const Name* n,const Scope* lexical,const Scope* owner,unsigned limit,
+                             const Type* t,IndexKind indices) {
+        if(!plain_name(n)||!wide_unsigned(t)||t->cv||
+           (indices==IndexKind::Sequence&&!same_type(t,sequence_.size)))return false;
         if(!n->qualified())return sequence_size(n,t,lexical,owner);
-        const auto* target=sequence_.owner;
+        const auto* target=indices==IndexKind::Sequence?sequence_.owner:
+            direct_child_namespace(graph_.global,n->components[0]);
         if(!element_namespace(lexical,n,target,1,1,limit)||!isolated_at(target,limit))return false;
         const auto* e=graph_.names.find(target,n->last().identifier);
         const auto* b=e?e->type:nullptr;
@@ -65,7 +68,7 @@
             unsigned types=0;
             while(types<h->count&&p[types]&&!p[types]->non_type)++types;
             if(types>=h->count||types+2<h->count||
-               !sequence_head(td,h,owner,types,types+2==h->count,false,true,true))return false;
+               !sequence_head(td,h,owner,types,types+2==h->count,false,true,IndexKind::Sequence))return false;
             const auto* pack=p[h->count-1];
             const auto* type=b->type;
             if(!sequence_value(args[0],pack->name,true)||type->kind!=TypeKind::Class||type->cv)return false;
@@ -85,7 +88,8 @@
                     return false;
             }else {
                 const bool first_type=provider==sequence_.make;
-                if(!sequence_head(td,h,owner,first_type,true,false,false,!first_type)||
+                if(!sequence_head(td,h,owner,first_type,true,false,false,
+                                  first_type?IndexKind::Declared:IndexKind::Sequence)||
                    (first_type&&!selector_written_type_arg(args[0],p[0]->name))||
                    !sequence_value(args[first_type],p[first_type]->name))return false;
             }
@@ -107,10 +111,11 @@
         }
         return number<=128;
     }
-    bool sequence_number(const Type* t) {
+    bool bounded_index(const Type* t,const Type* index) {
         return checked_type(t)&&t->kind==TypeKind::Value&&!t->cv&&!t->entity&&
-            same_type(t->element,sequence_.size)&&t->bound<=128;
+            same_type(t->element,index)&&t->bound<=128;
     }
+    bool sequence_number(const Type* t) {return bounded_index(t,sequence_.size);}
     bool sequence_result(const ClassEntity* c,const ClassTemplateFacts* f) {
         return f&&f->pattern==sequence_.list&&f->role==TemplateRole::Specialization&&!f->dependent&&
             !f->primary_arguments&&f->argument_count==2&&f->arguments&&same_type(f->arguments[0],sequence_.size)&&

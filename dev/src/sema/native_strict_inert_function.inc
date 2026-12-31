@@ -242,6 +242,9 @@
         if(!numeric_projections_.empty()) {
             unknown(UINT32_MAX,"unverified projection of arithmetic traits");return false;
         }
+        if(!fixed_storage_complete()) {
+            unknown(UINT32_MAX,"incomplete fixed storage specialization proof");return false;
+        }
         if(!complete_concepts())return false;
         for(const auto& [alias,requests]:sequence_.requests) {
             if(!step(UINT32_MAX)||requests>=UINT8_MAX||requests!=alias->head->alias_requests) {
