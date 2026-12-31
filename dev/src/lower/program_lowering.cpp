@@ -263,11 +263,15 @@ void ProgramLowering::lower_unit(
 	if (!source_object_aliases_.empty())
 		emit_source_object_aliases();
 	startup_functions();
-	// A delegating constructor namespace-scope code odr-uses is emitted,
-	// with the target its body calls (the course's form).
+	// The course view includes all namespace-scope delegation demands.
+	// That list also contains calls from inline bodies which no emitted
+	// definition uses. In object mode follow actual calls (including
+	// dynamic initializers) and preserve explicit emission roots. Otherwise
+	// a dead wrapper can introduce undefined references into an empty TU.
 	for (const sema::DemandList* node = graph.root_demands; node != nullptr; node = node->next)
 	{
-		if (node->function->constructor && node->function->delegation != nullptr)
+		if (node->function->constructor && node->function->delegation != nullptr &&
+			(!object_mode_ || node->function->used))
 			demand(node->function);
 	}
 	// The course view includes functions named only as template arguments.
