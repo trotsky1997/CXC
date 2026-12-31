@@ -2,7 +2,8 @@
 // Inert class templates use the analyzer's actual primary. Do not request
 // a layout, constraint result, specialization or implicit special member.
     const ClassEntity* inert_record_primary(const TemplateDecl& t,const Scope* owner,const ClassSpecifier* w,
-                                            uint32_t count,bool allow_partials=false,TokenKind key=TokenKind::KW_STRUCT) {
+                                            uint32_t count,bool allow_partials=false,TokenKind key=TokenKind::KW_STRUCT,
+                                            bool fixed_extent=false) {
         if(!owner||owner->kind!=ScopeKind::Namespace||!t.parameters||t.parameters->parameters.size!=count||
            t.kind!=DeclKind::Template||!w||w->key!=key||w->final||w->has_base_clause||
            !w->bases.empty()||w->attributes||w->pack||w->storage||!plain_name(w->name)||w->name->qualified())return nullptr;
@@ -24,6 +25,13 @@
            c->layout!=FactState::NotStarted||!c->complete||c->anonymous||c->dynamic||c->polymorphic||
            c->bases||c->base_count||c->dependent_bases||c->has_conversion_functions||c->inherits_constructors||
            c->members_initialized||c->pack||c->packed||c->may_alias||c->alignment_request)return nullptr;
+        if(fixed_extent) {
+            if(count!=2||!sequence_head(t,h,owner,1,true,false,false,IndexKind::Storage)||
+               h->parameters[0]->owner!=f->definition_parameters||
+               graph_.names.find(c->scope,h->parameters[0]->name)||graph_.names.find(c->scope,h->parameters[1]->name))
+                return nullptr;
+            return c;
+        }
         for(uint32_t i=0;i<count;++i) {
             const auto* p=h->parameters[i];
             if(!step(t.location)||!selector_type_head(t.parameters->parameters[i],p,f->definition_parameters,i,false,
@@ -592,11 +600,13 @@
         if(forward)*forward=helper;
         return !actual&&!prototype;
     }
+#include "sema/native_strict_extent_record.inc"
     bool inert_template_record(const TemplateDecl& t,const Scope* owner) {
         if(summaries_||unexpected_enrolled_||expected_provider_witness_||allocation_role_||analyzer_.c_source()||
            !t.declaration||t.declaration->kind!=DeclKind::Class)return false;
         const auto& d=static_cast<const ClassDecl&>(*t.declaration);
         const auto* w=d.specifier.kind==DeclSpecKind::Class?d.specifier.class_specifier:nullptr;
+        if(w&&!fixed_storages_.empty()&&fixed_extent_record(t,owner,*w))return true;
         if(!w||(w->members.size!=6&&w->members.size!=8&&w->members.size!=15))return false;
         const auto* c=inert_record_primary(t,owner,w,2);
         if(!c||c->empty||!c->user_declared_constructor||!c->not_aggregate||c->member_count!=2||

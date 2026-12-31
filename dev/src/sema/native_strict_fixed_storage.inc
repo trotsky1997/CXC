@@ -12,6 +12,7 @@
             const ClassEntity* dependent;
             unsigned size;
             FundamentalType element;
+            unsigned repeats=0;
         };
         std::vector<Use> uses;
     };
@@ -142,7 +143,7 @@
     bool fixed_storage_instance(const SpecializationKey& key,const ClassEntity* c,const ClassEntity* primary) {
         const auto* f=c?c->templ:nullptr;
         if(!f||f->pattern!=primary||f->role!=TemplateRole::Specialization||f->alias_stand_in||f->explicit_specialization||
-           f->explicit_instantiation||f->extern_instantiation||f->dependent_repeats||f->definition||
+           f->explicit_instantiation||f->extern_instantiation||f->definition||
            f->definition_parameters||f->argument_count!=2||!f->arguments||!key.arguments||key.count!=2||
            !same_type(key.arguments[0],f->arguments[0])||!same_type(key.arguments[1],f->arguments[1])||
            !checked_type(c->type)||c->type->kind!=TypeKind::Class||ClassOf(c->type)!=c||
@@ -153,6 +154,7 @@
         for(auto it=required.begin();it!=required.end();++it) {
             if(!step(f->specialization_location))return false;
             if(it->location!=f->specialization_location)continue;
+            if(f->dependent_repeats!=it->repeats)return false;
             if(it->dependent) {
                 if(!f->dependent||c!=it->dependent||c->complete||c->scope||f->definition_state!=FactState::NotStarted||
                    f->partial)return false;
