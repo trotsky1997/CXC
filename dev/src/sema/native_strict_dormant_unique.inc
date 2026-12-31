@@ -33,7 +33,7 @@
         return quiet_method(f)&&up_.members.insert(f).second&&up_.functions.insert(f).second;
     }
     bool up_form(const ClassEntity* c,const ClassEntity* family,const Type* first,const Type* second,
-                 unsigned loc,unsigned repeats,unsigned shortened=0) {
+                 unsigned loc,unsigned repeats,unsigned shortened=0,bool shared=false) {
         const auto* f=c?c->templ:nullptr;
         const unsigned count=family==up_.raw?3:second?2:1;
         if(!family||!f||f->role!=TemplateRole::Specialization||f->pattern!=family||f->partial||
@@ -46,6 +46,7 @@
            c->complete||c->scope||c->bases||c->members||c->member_count||c->layout!=FactState::NotStarted||
            NativeStrictTemplateAudit::existing_family(analyzer_,family,f->arguments,count)!=c||
            (shortened&&NativeStrictTemplateAudit::existing_family(analyzer_,family,f->arguments,shortened)!=c))return false;
+        if(shared)return sh_.forms.emplace(c,false).second;
         return up_.forms.emplace(c,UP::Formation{count,shortened}).second;
     }
     bool up_head(const TemplateDecl& t,const TemplateHead* h,const Scope* home,unsigned count,
@@ -252,10 +253,14 @@
     }
     // Require exact bindings, declarators, parameter identities and quiet
     // template state even for the deleted overloads. No body is executed.
+    struct SharedMethodMode {Access access;bool pack,hidden;};
     const FunctionEntity* up_method(const Decl* item,const Scope* owner,unsigned nargs,
                                     unsigned templates=0,bool ce=false,bool nt=true,
                                     bool deleted=false,bool defaulted=false,bool grouped=false,
-                                    bool reset=false,bool stat=false,bool unique=true) {
+                                    bool reset=false,bool stat=false,bool unique=true,
+                                    const SharedMethodMode* shared=nullptr) {
+        const bool hidden=shared&&shared->hidden;
+        const auto access=shared?shared->access:Access::Public;
         if(!item||!step(item->location))return nullptr;
         const auto* t=item->kind==DeclKind::Template||item->kind==DeclKind::ConstrainedTemplate?
             static_cast<const TemplateDecl*>(item):nullptr;
@@ -280,11 +285,11 @@
         }else return nullptr;
         const auto* f=function(b);
         if(!f||!b||!w||w->attributes||w->nested||w->suffixes.size!=1||!binding_identity(b)||!f->name||
-           b->entity!=f||b->declared_in!=owner||b->introduced_by_using||b->invisible||b->hidden||
-           b->name!=f->name||b->kind!=BindingKind::Function||b->access!=Access::Public||
+           b->entity!=f||b->declared_in!=owner||b->introduced_by_using||b->invisible!=hidden||b->hidden||
+           b->name!=f->name||b->kind!=BindingKind::Function||b->access!=access||
            f->owner!=owner||f->member!=(owner->kind==ScopeKind::Class)||f->is_static!=stat||!f->defined||
            f->is_virtual||f->is_constexpr!=ce||f->is_consteval||f->templated!=bool(t)||
-           f->deleted!=deleted||f->defaulted!=defaulted||f->deletion_diagnostic||f->befriending||
+           f->deleted!=deleted||f->defaulted!=defaulted||f->deletion_diagnostic||bool(f->befriending)!=hidden||
            f->nothrow!=nt||f->exception_spec!=nt||f->noexcept_pending||f->contracts||f->explicit_object||
            f->c_linkage||f->internal_linkage||f->default_arguments||!explicit_abi_supported(f)||
            f->overloadable||f->always_inline||f->gnu_inline||f->unavailable||
@@ -305,9 +310,11 @@
                pred->type_constraint_count||pred->trailing!=clause||
                pred->definition!=(heading?TemplateConstraint(*t):nullptr)||
                (h&&NativeStrictTemplateAudit::dormant_condition(analyzer_,h)!=pred)||
-               !up_.members.insert(pred).second)return nullptr;
+               !(shared?sh_.members:up_.members).insert(pred).second)return nullptr;
         }
-        if(t) {
+        if(t&&shared) {
+            if(!sh_head(*t,f,owner,templates,shared->pack))return nullptr;
+        }else if(t) {
             const auto* def=templates==1&&t->parameters&&t->parameters->parameters.size==1?
                 t->parameters->parameters[0]->default_type:nullptr;
             if(def&&!stat&&!(grouped&&f->constructor&&!ce&&nt))return nullptr;
@@ -320,7 +327,8 @@
         }else{
             if(deleted||defaulted||!body||!body->body||f->body!=body||body->try_block||body->reserved_call||
                (body->ctor_initializer&&!f->constructor)||!f->scope||f->scope->kind!=ScopeKind::Function||
-               f->scope->entity!=f||f->scope->parent!=(t?f->template_parameters:owner))return nullptr;
+               f->scope->entity!=f||f->scope->parent!=(hidden?
+                 (f->befriending->entity?f->befriending->entity->scope:nullptr):t?f->template_parameters:owner))return nullptr;
             auto* arg=f->scope->bindings;
             for(unsigned i=0;i<nargs;++i,arg=arg->next) {
                 if(!arg||arg->kind!=BindingKind::Parameter||!arg->entity||arg->entity->owner!=f->scope||
@@ -330,7 +338,7 @@
             }
             if(arg)return nullptr;
         }
-        return (unique?up_register(f):quiet_method(f))?f:nullptr;
+        return (shared?sh_register(f):unique?up_register(f):quiet_method(f))?f:nullptr;
     }
     const Expr* up_requirement(const FunctionEntity* f) {
         const auto* q=NativeStrictTemplateAudit::dormant_condition(analyzer_,f);

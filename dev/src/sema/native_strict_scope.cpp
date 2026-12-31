@@ -114,6 +114,26 @@ struct NativeStrictTemplateAudit {
         };
         return clear(a.concept_evaluations_,true)&&clear(a.constraint_normalizations_,false);
     }
+    // Eleven conversion defaults request the same canonical dependent
+    // alias. Count cache hits as well as checking the single matching
+    // key. Hidden per-type bindings in this table have a null primary.
+    static bool dormant_conversion(const Analyzer& a,std::size_t& budget,const AliasTemplateEntity* alias,
+                                   const Type* outer,const Type* inner) {
+        const auto& cache=a.alias_specializations_;
+        if(!alias||!outer||!inner||!alias->head||alias->head->alias_requests!=11||
+           alias->stand_in||cache.capacity()>budget)return false;
+        budget-=cache.capacity();
+        unsigned seen=0;
+        return cache.visit_bounded(cache.capacity(),[&](const SpecializationKey& k,const Binding* b) {
+            if(k.primary!=alias)return true;
+            if(++seen!=1||!b||b->kind!=BindingKind::TypeAlias||!b->hidden||!k.arguments||k.count!=2||
+               k.arguments[0]!=outer->canonical||k.arguments[1]!=inner->canonical||
+               !b->type||b->type->kind!=TypeKind::TemplateParameter||!b->type->entity||
+               b->type->entity->kind!=EntityKind::TemplateParameter)return false;
+            const auto* p=static_cast<const TemplateParameterEntity*>(b->type->entity);
+            return !p->non_type&&!p->pack&&!p->template_template&&p->expression;
+        })&&seen==1;
+    }
     static const Type* formed_invoke_result(Analyzer& a,const AliasTemplateEntity* alias,
                                              const SpecializationKey& key) {
         const auto* b=a.alias_specializations_.find(SpecializationKey{alias,key.arguments,key.count});
@@ -1552,6 +1572,7 @@ class Check {
 #include "sema/native_strict_dormant_search.inc"
 #include "sema/native_strict_exception_handle.inc"
 #include "sema/native_strict_shared_count.inc"
+#include "sema/native_strict_dormant_shared.inc"
 #include "sema/native_strict_dormant_table.inc"
 #include "sema/native_strict_dormant_text.inc"
 #include "sema/native_strict_dormant_predicates.inc"
@@ -3594,7 +3615,7 @@ class Check {
             }
             case DeclKind::Template:case DeclKind::ConstrainedTemplate:{
                 const auto& td=static_cast<const TemplateDecl&>(*d);
-                if(!up_declaration(td,item.lexical)&&!exception_factory(td,item.lexical)&&!grouped_expected_storage_template(td,item.lexical)&&
+                if(!sh_declaration(td,item.lexical)&&!up_declaration(td,item.lexical)&&!exception_factory(td,item.lexical)&&!grouped_expected_storage_template(td,item.lexical)&&
                     !unexpected_enrolled_template(td,item.lexical)&&
                     !expected_provider_unexpected_template(td,item.lexical)&&
                     !expected_provider_primary_template(td,item.lexical)&&
@@ -4060,6 +4081,8 @@ public:
             unknown(UINT32_MAX,"incomplete or externally demanded exception handle requires a lifetime proof");
         if(out_.findings.empty()&&!sc_complete())
             unknown(UINT32_MAX,"unconfirmed shared control, atomic or callback demand");
+        if(out_.findings.empty()&&!sh_complete())
+            unknown(UINT32_MAX,"incomplete shared control or dependent ownership request");
         if(out_.findings.empty()&&!up_complete())
             unknown(UINT32_MAX,"unconfirmed unique owner declaration, instantiation or lifetime demand");
         if(out_.findings.empty()&&!opt_complete())unknown(UINT32_MAX,"engaged owner requires independent storage and lifetime proof");

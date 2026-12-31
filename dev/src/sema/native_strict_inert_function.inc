@@ -250,9 +250,10 @@
         const VariableEntity* probe=nullptr;
         const ClassEntity* instance=nullptr;
         bool valid_tag=true,valid_elements=true,valid_traits=true,valid_guard=true,valid_shape=true;
-        bool valid_loan=true,valid_unique=true;
+        bool valid_loan=true,valid_unique=true,valid_shared=true;
         bool valid_range=true,valid_sequence=true,valid_forward=true,valid_slot=true,valid_allocator=true,valid_optional=true;
         const auto check_traits=[&](const SpecializationKey& key,const Entity* entity) {
+            if(sh_.array&&!sh_instance(key,entity)){valid_shared=false;return false;}
             if(up_.callback&&!up_instance(key,entity)){valid_unique=false;return false;}
             if(!algorithm_specialization(key,entity)){valid_loan=false;return false;}
             if(access_demand(key.primary)||access_demand(entity)){valid_loan=false;return false;}
@@ -277,18 +278,24 @@
         // predicate. Route it through the same exact cache reconciliation,
         // without changing the independent optional inventory.
         NativeStrictTemplateAudit::Formations owner_forms;
+        if(up_.guard||sh_.array)owner_forms=opt_.forms;
+        for(const auto& [guard,repeats]:sh_.guards)
+            if(!owner_forms.emplace(guard,repeats).second) {
+                unknown(UINT32_MAX,"overlapping dependent shared ownership guards");
+                return false;
+            }
         if(up_.guard) {
-            owner_forms=opt_.forms;
             if(!owner_forms.emplace(up_.guard,2).second) {
                 unknown(UINT32_MAX,"overlapping dependent ownership guards");
                 return false;
             }
         }
         if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,default_probes_,inert_class_templates_,record_formations_,
-                                                     up_.guard?owner_forms:opt_.forms,
+                                                     (up_.guard||sh_.array)?owner_forms:opt_.forms,
                                                      budget_,selected,probe,instance,check_traits,inline_instances_,
                                                      binary_.checked_bits)) {
-            if(!valid_unique)unknown(UINT32_MAX,"unique ownership request requires a separate lifetime proof");
+            if(!valid_shared)unknown(UINT32_MAX,"shared ownership request requires a separate lifetime proof");
+            else if(!valid_unique)unknown(UINT32_MAX,"unique ownership request requires a separate lifetime proof");
             else if(!valid_loan)unknown(UINT32_MAX,"additional or demanded borrowed-range specialization");
             else if(!valid_optional)unknown(UINT32_MAX,"specialization of a declaration-only conditional owner member");
             else if(!valid_allocator)unknown(UINT32_MAX,"allocator specialization requires an independent storage and lifetime proof");

@@ -146,6 +146,8 @@ struct NativeStrictScopeResult
     std::size_t dormant_exception_edges=0;
     // The declaration proof is provisional until the lowering owner
     // independently confirms no issued symbol or function entry.
+    std::vector<const FunctionEntity*> dormant_shared_functions;
+    std::size_t dormant_shared_forms=0,dormant_shared_requests=0,dormant_shared_alias_requests=0;
     std::vector<const FunctionEntity*> dormant_unique_functions;
     std::size_t dormant_unique_formations=0,dormant_unique_keys=0;
     std::vector<const FunctionEntity*> dormant_count_functions;

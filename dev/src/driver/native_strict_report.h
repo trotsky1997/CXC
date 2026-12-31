@@ -285,6 +285,8 @@ struct NativeStrictReport {
     std::size_t dormant_exception_functions=0,dormant_exception_edges=0,dormant_exception_not_lowered=0;
     std::size_t dormant_count_functions=0,dormant_count_edges=0,dormant_count_links=0;
     std::size_t dormant_count_atomics=0,dormant_count_callbacks=0,dormant_count_not_lowered=0,dormant_count_limit_absent=0;
+    std::size_t dormant_shared_functions=0,dormant_shared_forms=0,dormant_shared_requests=0;
+    std::size_t dormant_shared_alias_requests=0,dormant_shared_not_lowered=0;
     std::size_t dormant_unique_functions=0,dormant_unique_formations=0,dormant_unique_keys=0,dormant_unique_not_lowered=0;
     std::size_t dormant_text_functions=0,dormant_text_tables=0,dormant_text_calls=0,dormant_text_literals=0;
     std::size_t dormant_text_not_lowered=0,dormant_text_tables_not_lowered=0,dormant_text_callees_not_lowered=0;
@@ -471,6 +473,11 @@ struct NativeStrictReport {
          (!empty_translation_unit&&dormant_count_functions==12&&dormant_count_edges==9&&
           dormant_count_links==8&&dormant_count_atomics==4&&dormant_count_callbacks==2&&
           dormant_count_not_lowered==12&&dormant_count_limit_absent==1)) &&
+        ((!dormant_shared_functions&&!dormant_shared_forms&&!dormant_shared_requests&&
+          !dormant_shared_alias_requests&&!dormant_shared_not_lowered)||
+         (!empty_translation_unit&&dormant_count_functions==12&&dormant_shared_functions==71&&
+          dormant_shared_forms==15&&dormant_shared_requests==53&&dormant_shared_alias_requests==11&&
+          dormant_shared_not_lowered==71)) &&
         ((!dormant_unique_functions&&!dormant_unique_formations&&!dormant_unique_keys&&!dormant_unique_not_lowered)||
          (!empty_translation_unit&&dormant_unique_functions==36&&dormant_unique_formations==8&&
           dormant_unique_keys==10&&dormant_unique_not_lowered==36)) &&
@@ -1365,6 +1372,11 @@ struct NativeStrictReport {
             << ",\"dormantCountCallbacks\":" << dormant_count_callbacks
             << ",\"dormantCountNotLowered\":" << dormant_count_not_lowered
             << ",\"dormantCountLimitAbsent\":" << dormant_count_limit_absent
+            << ",\"dormantSharedFunctions\":" << dormant_shared_functions
+            << ",\"dormantSharedFormations\":" << dormant_shared_forms
+            << ",\"dormantSharedRequests\":" << dormant_shared_requests
+            << ",\"dormantSharedAliasRequests\":" << dormant_shared_alias_requests
+            << ",\"dormantSharedNotLowered\":" << dormant_shared_not_lowered
             << ",\"dormantUniqueFunctions\":" << dormant_unique_functions
             << ",\"dormantUniqueFormations\":" << dormant_unique_formations
             << ",\"dormantUniqueKeys\":" << dormant_unique_keys

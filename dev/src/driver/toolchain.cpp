@@ -2732,7 +2732,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<const sema::FunctionEntity*> dormant_predicates;
             std::vector<const sema::FunctionEntity*> dormant_searches;
             std::vector<const sema::FunctionEntity*> dormant_floats;
-            std::vector<const sema::FunctionEntity*> dormant_exceptions,dormant_unique;
+            std::vector<const sema::FunctionEntity*> dormant_exceptions,dormant_unique,dormant_shared;
             std::vector<const sema::FunctionEntity*> dormant_counts;
             const sema::VariableEntity* dormant_count_limit=nullptr;
             std::vector<const sema::FunctionEntity*> dormant_text,dormant_text_callees;
@@ -3346,6 +3346,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 dormant_exceptions=std::move(result.dormant_exception_functions);
                 strict->dormant_exception_functions+=dormant_exceptions.size();
                 strict->dormant_exception_edges+=result.dormant_exception_edges;
+                dormant_shared=std::move(result.dormant_shared_functions);
+                strict->dormant_shared_functions+=dormant_shared.size();
+                strict->dormant_shared_forms+=result.dormant_shared_forms;
+                strict->dormant_shared_requests+=result.dormant_shared_requests;
+                strict->dormant_shared_alias_requests+=result.dormant_shared_alias_requests;
                 dormant_unique=std::move(result.dormant_unique_functions);
                 strict->dormant_unique_functions+=dormant_unique.size();
                 strict->dormant_unique_formations+=result.dormant_unique_formations;
@@ -3652,6 +3657,33 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 }
                 strict->dormant_count_not_lowered+=unique.size();
                 ++strict->dormant_count_limit_absent;
+            }
+            if(strict&&!dormant_shared.empty()) {
+                // The control callbacks, friend factory declaration and
+                // its definition must all remain unrequested and absent.
+                std::unordered_set<const sema::FunctionEntity*> declarations;
+                bool closed=dormant_shared.size()==71&&strict->dormant_shared_forms==15&&
+                    strict->dormant_shared_requests==53&&strict->dormant_shared_alias_requests==11&&
+                    strict->dormant_count_not_lowered==12&&strict->dormant_count_limit_absent==1&&
+                    !invocation.strict_program&&!invocation.ownership&&!invocation.provisional_runtime&&
+                    !provider&&!importer&&!program_unit&&!program_sites&&!expected_collection;
+                for(const auto* f:dormant_shared) {
+                    if(!f||!declarations.insert(f).second||f->used||f->definition_demanded||f->odr_use_observations||
+                       f->demand_node||f->demands||f->last_demand||f->instantiated||f->explicit_instantiation||
+                       f->extern_instantiation||f->explicit_specialization||
+                       lowering.has_function_entry(f)||lowering.existing_function_symbol(f)!=lowir::kNoId)
+                        closed=false;
+                }
+                for(const auto& definition:emitted) {
+                    const auto* f=definition.entity;
+                    if(f&&(declarations.contains(f)||declarations.contains(f->primary)||
+                           declarations.contains(sema::PatternOf(f))))closed=false;
+                }
+                if(!closed) {
+                    strict->findings.push_back({"CXN0001","shared owner requires closed, non-emitted declarations",path,0,0,true});
+                    return strict_result(invocation,*strict);
+                }
+                strict->dormant_shared_not_lowered+=declarations.size();
             }
             if(strict&&!dormant_unique.empty()) {
                 // A dependent owner or deleter signature never permits an
