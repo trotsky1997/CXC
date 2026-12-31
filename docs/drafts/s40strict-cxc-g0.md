@@ -61,3 +61,19 @@ python3 -B dev/tests/native_s40strict_inventory_unit.py
 | 其余 | 51 |
 
 此表按原始动作顺序每项只计一次。头文件单独编译与完整动作分开记录。同一声明在完整生产上下文可能有额外的实例化、布局或运行时需求。
+
+## 分离声明需求与实际发射
+
+`5b412d7b` 的 Linux x86-64 开发驱动 SHA-256 为 `1689ab5a965af8fb6a4b0347624a26efd7be4e22656b3536b936029ae29261ff`。对同一 723 项清单启用 `--stage S40strict`。723 项均尝试，3 项通过，720 项拒绝，零超时。通过的仍为上述三个单元，首代未进入链接。719 项达到 64 条显示上限，不能用显示总数估算剩余缺陷。
+
+比较相同动作的首个诊断，577 项的位置或原因发生变化。以下按上一轮分组说明变化。
+
+| 上一轮首拒 | 动作数 | 本轮首拒 |
+|---|---:|---|
+| `cx/owned_char_storage.hpp` | 434 | 400 项在 `cx/native_string_view.hpp`，34 项在 `cx/native_char_traits.hpp` |
+| `cx/inline_object_slot.hpp` | 83 | 全部在 `cx/native_allocator.hpp` |
+| `utility` | 43 | 22 项在 `cx/array.hpp`，18 项在 `cx/native_string_view.hpp`，2 项仍在 `utility`，1 项在 `cx/native_optional.hpp` |
+
+本轮合计 432 项首先拒绝 `cx/native_string_view.hpp` 第 19 行的异常声明。单独包含视图时，对应函数没有调用。在只包含 `<string>` 的对照中，语义分析为 `substr` 记录了一次调用。后续须区分未发射的调用链与实际运行路径。
+
+`4ba02c31` 另行修复了对象模式下的委托构造。未被使用的内联包装函数曾向 ELF 引入无关的外部依赖，导致仅返回 42 的程序无法链接。修复后直接调用、全局初始化、默认实参及显式保留四个样例与原对象逐字节一致。跨单元调用仍需提供定义。无字符串操作的 `<string>` 样例由 13,096 字节减至 2,152 字节。该项为普通编译回归，未计入上述 Strict 生产通过数。
