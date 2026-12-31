@@ -117,8 +117,25 @@
         if(!access_finish()) {
             unknown(UINT32_MAX,"unproved endpoint overload set or extra dependent access");return false;
         }
+        // A positional dependent key is also seen for the converting
+        // constructor. Only a wholly unused provisional wrapper can be
+        // reassigned to a proved allocator definition.
+        if(alloc_.type&&forwards_.contains(alloc_.type)) {
+            auto it=element_steps_.find(alloc_.type);
+            if(it!=element_steps_.end()) {
+                const auto& r=it->second;
+                if(r.role!=ElementRole::Wrapper||r.member||r.formation||r.projections||r.remove_ref||r.alternate) {
+                    unknown(UINT32_MAX,"allocation policy also used as a reference wrapper");return false;
+                }
+                element_steps_.erase(it);
+            }
+        }
         if(!complete_elements()) {
             unknown(UINT32_MAX,"incomplete declaration-only element transformation");return false;
+        }
+        if(!forwards_.transfer_allocator()) {
+            unknown(UINT32_MAX,"unproved definition or request of a forward-declared allocation policy");
+            return false;
         }
         if(!audit_numeric_traits()) {
             unknown(UINT32_MAX,"missing numeric trait definition or storage demand");return false;

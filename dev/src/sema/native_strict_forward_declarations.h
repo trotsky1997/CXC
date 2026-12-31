@@ -20,6 +20,9 @@ class Forwards {
     std::unordered_set<const ClassEntity*> declarations_,expected_;
     std::unordered_map<const Entity*,const Binding*> aliases_;
     const Decl* deferred_=nullptr;
+    // A previously opaque unary policy may acquire a checked definition.
+    // Keep it separate from all other unsupported completions.
+    std::unordered_map<const ClassEntity*,const Decl*> completions_;
     // A diagnostic owner can name the narrow character policy before
     // or after its explicit specialization. Both roles must close on the
     // same class. An unrelated second forward is never discharged.
@@ -142,11 +145,52 @@ public:
             deferred_=&t;
         }
         if(f->definition||f->definition_parameters||c->complete||c->scope||c->layout!=FactState::NotStarted) {
-            if(!f->definition||f->definition_ordinal<=tag->ordinal)return false;
-            deferred_=&t;
+            if(!f->definition)return false;
+            if(c->key==TokenKind::KW_CLASS&&h->count==1&&c->complete&&c->scope&&
+               !f->partials&&!f->partial_positions&&f->definition_parameters&&
+               (!h->defaults||!h->defaults[0])&&(!h->default_values||!h->default_values[0])) {
+                if((f->definition_ordinal<=tag->ordinal&&s.alloc_.type!=c)||
+                   !completions_.emplace(c,&t).second)return false;
+            }else {
+                if(f->definition_ordinal<=tag->ordinal)return false;
+                deferred_=&t;
+            }
         }
         if(!declarations_.insert(c).second)return false;
         ++s.out_.lookup_identity_checks;
+        return true;
+    }
+    bool allocator_parameter(const ClassEntity* c,const TemplateParameterEntity* p) {
+        if(!c||!p||!completions_.contains(c)||!declarations_.contains(c)||!c->templ||
+           c->templ->head->parameters[0]!=p||!p->canonical||p->index||p->depth)return false;
+        const auto* scope=c->templ->definition_parameters;
+        const auto* entry=scope&&p->name?s.graph_.names.find(scope,p->name):nullptr;
+        const auto* b=entry?entry->type:nullptr;
+        if(!b||!b->entity||entry->value||entry->tag||b->entity->kind!=EntityKind::TemplateParameter||
+           scope==p->owner||scope->parent!=c->owner||scope->directives||b->declared_in!=scope||
+           b->name!=p->name||b->introduced_by_using||b->hidden||b->invisible)return false;
+        const auto* actual=static_cast<const TemplateParameterEntity*>(b->entity);
+        return actual->owner==scope&&actual->name==p->name&&!actual->index&&!actual->depth&&
+            !actual->pack&&!actual->template_template&&!actual->non_type&&actual->canonical==p->canonical&&
+            s.same_type(actual->type,p->type);
+    }
+    bool transfer_allocator() {
+        const auto* primary=s.alloc_.type;
+        const auto it=completions_.find(primary);
+        if(it==completions_.end())return true;
+        const auto location=it->second->location;
+        if(!s.step(location)||declarations_.erase(primary)!=1)return false;
+        // The alias may already have requested the character specialization.
+        // Charge that exact request once to the allocator cache audit.
+        const ClassEntity* request=nullptr;
+        for(const auto* c:expected_) {
+            if(!s.step(location)||!c||!c->templ)return false;
+            if(c->templ->pattern!=primary)continue;
+            if(request||c->complete||!s.alloc_concrete(c)||++s.alloc_.requests>UINT8_MAX)return false;
+            request=c;
+        }
+        if(request)expected_.erase(request);
+        completions_.erase(it);
         return true;
     }
     // The original numeric proof retains exclusive ownership as soon
@@ -208,6 +252,8 @@ public:
             if(request.primary!=s.views_.primary||request.primary!=s.loan_.text||!s.loan_.complete)
                 s.unknown(request.site->location,"opaque view not bound to checked borrowing and character families");
         }
+        if(!completions_.empty())
+            s.unknown(completions_.begin()->second->location,"completion or later default on a declaration-only class template");
         if(deferred_)s.unknown(deferred_->location,"completion or later default on a declaration-only class template");
         if(!expected_.empty())s.unknown(UINT32_MAX,"incomplete opaque policy alias formation audit");
     }

@@ -421,7 +421,7 @@
     bool alloc_primary(const TemplateDecl& t,const Scope* owner) {
         const auto* w=alloc_spec(t);
         if(owner!=alloc_.api||!w||w->members.size!=16||!slot_public(w->members[3]))return false;
-        const auto* c=inert_record_primary(t,owner,w,1,false,TokenKind::KW_CLASS);
+        const auto* c=inert_record_primary(t,owner,w,1,false,TokenKind::KW_CLASS,false,nullptr,true);
         if(!c||!c->empty||c->member_count||c->members||!c->user_declared_constructor||!c->not_aggregate||
            !w->members[11]||w->members[11]->kind!=DeclKind::Template)return false;
         const auto* p=c->templ->head->parameters[0];

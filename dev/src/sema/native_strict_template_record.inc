@@ -3,7 +3,8 @@
 // a layout, constraint result, specialization or implicit special member.
     const ClassEntity* inert_record_primary(const TemplateDecl& t,const Scope* owner,const ClassSpecifier* w,
                                             uint32_t count,bool allow_partials=false,TokenKind key=TokenKind::KW_STRUCT,
-                                            bool fixed_extent=false,const Expr* extent_default=nullptr) {
+                                            bool fixed_extent=false,const Expr* extent_default=nullptr,
+                                            bool allocator=false) {
         if(!owner||owner->kind!=ScopeKind::Namespace||!t.parameters||t.parameters->parameters.size!=count||
            t.kind!=DeclKind::Template||!w||w->key!=key||w->final||w->has_base_clause||
            !w->bases.empty()||w->attributes||w->pack||w->storage||!plain_name(w->name)||w->name->qualified())return nullptr;
@@ -36,7 +37,8 @@
             const auto* p=h->parameters[i];
             if(!step(t.location)||!selector_type_head(t.parameters->parameters[i],p,f->definition_parameters,i,false,
                h->defaults?h->defaults[i]:nullptr,h->default_values?h->default_values[i]:nullptr)||
-               p->owner!=f->definition_parameters||graph_.names.find(c->scope,p->name))return nullptr;
+               (p->owner!=f->definition_parameters&&(!allocator||count!=1||!forwards_.allocator_parameter(c,p)))||
+               graph_.names.find(c->scope,p->name))return nullptr;
         }
         return c;
     }
