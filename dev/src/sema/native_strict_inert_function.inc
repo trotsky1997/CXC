@@ -9,7 +9,8 @@
         const auto* b=d.declared;
         const auto* f=function(b);
         const bool extent=f&&f->is_operator&&!extent_readers_.empty()&&t.parameters->parameters.size==2;
-        if(TemplateConstraint(t)&&!extent)return false;
+        const bool bit_cast=TemplateConstraint(t)&&!extent&&t.parameters->parameters.size==2;
+        if(TemplateConstraint(t)&&!extent&&!bit_cast)return false;
         if(!f||!f->is_constexpr||f->is_consteval||!f->templated||f->member||f->instantiated||
            f->primary||PatternOf(f)||ArgumentsOf(f)||f->explicit_specialization||f->explicit_instantiation||
            f->extern_instantiation||f->instantiation!=FactState::NotStarted||!f->defined||f->unanalyzed_body||
@@ -32,6 +33,9 @@
         if(conversion)return extent_conversion(t,d,f,h);
         if(h->count==3)return !extent_readers_.empty()&&extent_access(t,d,f,h);
         if(extent)return extent_comparison(t,d,f,h);
+        if(bit_cast||(h->count==1&&t.parameters->parameters[0]&&
+                     t.parameters->parameters[0]->kind==TemplateParameterKind::ConstrainedType))
+            return bit_function(t,d,f,h);
         if(h->count==2&&t.parameters->parameters[0]&&
            t.parameters->parameters[0]->kind==TemplateParameterKind::ConstrainedType) {
             const auto previous=comparison_;
@@ -158,7 +162,12 @@
         }
         for(const auto& [f,pattern]:inert_functions_) {
             if(!step(f->definition_location-1))return false;
-            if(pattern.role==InertRole::Comparison) {
+            if(pattern.role==InertRole::BitAlgorithm) {
+                if(!bits_.seen||definitions_.contains(f)||template_patterns_.contains(f)||
+                   (HeadOf(f)->count==1&&(!bits_.predicate||f->owner!=bits_.predicate->owner))) {
+                    unknown(UINT32_MAX,"invalid declaration-only bit algorithm identity");return false;
+                }
+            }else if(pattern.role==InertRole::Comparison) {
                 const bool valid=pattern.transform?extent_readers_.contains(pattern.transform)&&
                     inert_class_templates_.contains(pattern.transform):comparison_.next==Comparison::Done;
                 if(!valid||definitions_.contains(f)||template_patterns_.contains(f)) {
@@ -245,6 +254,8 @@
             else if(!valid_shape)unknown(UINT32_MAX,"specialization outside dependent type predicate forwarding");
             else if(instance)unknown(instance->templ->definition->location,"specialization of a declaration-only class template");
             else if(probe)unknown(probe->templ->location,"specialization of a declaration-only default probe or observer");
+            else if(selected&&inert_functions_.at(selected).role==InertRole::BitAlgorithm)
+                unknown(UINT32_MAX,"specialization of a declaration-only bit algorithm");
             else if(selected&&inert_functions_.at(selected).role==InertRole::Comparison)
                 unknown(UINT32_MAX,inert_functions_.at(selected).transform?
                     "specialization of a declaration-only extent comparison":

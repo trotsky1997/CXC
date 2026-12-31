@@ -104,7 +104,7 @@ struct NativeStrictTemplateAudit {
             spec.scope==f->template_parameters&&!spec.unit&&!spec.in_class_instantiation;
     }
     enum class Role { RemoveReference,Forward,EnumExchange,UnionExchange,Advance,Next,Previous,Distance,IntegralProjection,Factory,
-                      ConstView,DeletedView,ReplaceExchange,PointerExchange,MoveExchange,Comparison };
+                      ConstView,DeletedView,ReplaceExchange,PointerExchange,MoveExchange,Comparison,BitAlgorithm };
     struct Pattern {
         Role role;
         const ClassEntity* transform;
@@ -965,6 +965,7 @@ class Check {
     }
     // Unscoped enumerators are bound in the enclosing namespace. Prove a
     // literal-only definition there without publishing runtime enum facts.
+#include "sema/native_strict_bit_algorithms.inc"
     bool inert_int_enum(const EnumDecl& declaration,const Scope* owner) {
         const auto* spec=declaration.enum_specifier;
         if(summaries_||unexpected_enrolled_||expected_provider_witness_||analyzer_.c_source()||
@@ -3293,7 +3294,8 @@ class Check {
             switch(d->kind) {
             case DeclKind::Enum:{
                 const auto& en=static_cast<const EnumDecl&>(*d);
-                if(!inert_int_enum(en,item.lexical)&&!inert_alignment(en,item.lexical))enum_declaration(en);
+                if(!inert_int_enum(en,item.lexical)&&!inert_alignment(en,item.lexical)&&
+                   !constant_choice(en,item.lexical))enum_declaration(en);
                 break;
             }
             case DeclKind::Class:
