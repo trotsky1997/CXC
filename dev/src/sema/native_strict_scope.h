@@ -124,6 +124,7 @@ struct NativeStrictScopeResult
     std::vector<NativeStrictArrayViewRead> array_view_reads;
     std::size_t array_view_parameter_checks=0,array_view_argument_checks=0,array_view_read_checks=0;
     std::size_t inert_record_declaration_checks=0,inert_record_field_checks=0,inert_record_bytes=0,inert_record_demand_checks=0;
+    std::size_t inert_record_embedded_fields=0,inert_record_embedded_bytes=0;
     std::size_t numeric_trait_classes=0,numeric_trait_values=0,numeric_trait_functions=0;
     std::size_t type_only_template_checks=0,type_only_template_alias_checks=0,type_only_template_partial_checks=0,type_only_template_demand_checks=0;
     std::size_t type_only_selector_empty_primary_checks=0;

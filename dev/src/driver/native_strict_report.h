@@ -43,6 +43,7 @@ struct NativeStrictReport {
     std::size_t wide_narrowings=0,wide_lowir_narrowings=0,wide_narrow_guard_edges=0;
     std::size_t wide_additions=0,wide_lowir_additions=0,wide_addition_guard_edges=0;
     std::size_t inert_record_declaration_checks=0,inert_record_field_checks=0,inert_record_bytes=0,inert_record_demand_checks=0;
+    std::size_t inert_record_embedded_fields=0,inert_record_embedded_bytes=0;
     std::size_t numeric_trait_classes=0,numeric_trait_values=0,numeric_trait_functions=0;
     std::size_t type_only_template_checks=0,type_only_template_alias_checks=0,type_only_template_partial_checks=0,type_only_template_demand_checks=0;
     std::size_t type_only_selector_empty_primary_checks=0;
@@ -449,7 +450,10 @@ struct NativeStrictReport {
         wide_comparisons==wide_lowir_comparisons&&wide_subtractions==wide_lowir_subtractions &&
         wide_narrowings==wide_lowir_narrowings&&(!wide_narrowings||wide_narrow_guard_edges) &&
         wide_additions==wide_lowir_additions&&(!wide_additions||wide_addition_guard_edges>=2) &&
-        inert_record_bytes==inert_record_field_checks&&inert_record_declaration_checks<=inert_record_field_checks&&
+        inert_record_embedded_fields<=inert_record_field_checks&&inert_record_embedded_bytes>=inert_record_embedded_fields&&
+        inert_record_embedded_bytes<=4096*inert_record_embedded_fields&&
+        inert_record_bytes==inert_record_field_checks-inert_record_embedded_fields+inert_record_embedded_bytes&&
+        inert_record_declaration_checks<=inert_record_field_checks&&
         (!(sdk_inert_opaque_alias_checks||sdk_inert_opaque_forward_checks)||sdk_inert_opaque_demand_checks)&&
         byte_service_class_checks<=static_member_class_checks&&byte_service_class_checks<=byte_service_declaration_checks&&
         byte_service_declaration_checks<=static_member_declaration_checks&&
@@ -761,6 +765,8 @@ struct NativeStrictReport {
             << ",\"inertRecordDeclarationChecks\":" << inert_record_declaration_checks
             << ",\"inertRecordFieldChecks\":" << inert_record_field_checks
             << ",\"inertRecordBytes\":" << inert_record_bytes
+            << ",\"inertRecordEmbeddedFields\":" << inert_record_embedded_fields
+            << ",\"inertRecordEmbeddedBytes\":" << inert_record_embedded_bytes
             << ",\"inertRecordDemandChecks\":" << inert_record_demand_checks
             << ",\"inertValuePrimaryChecks\":" << inert_value_primary_checks
             << ",\"inertValueAliasTemplateChecks\":" << inert_value_alias_template_checks

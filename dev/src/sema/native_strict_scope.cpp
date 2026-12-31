@@ -402,7 +402,7 @@ class Check {
     std::unordered_set<const ClassEntity*> type_only_patterns_;
     std::unordered_set<const ClassEntity*> inert_value_patterns_;
     std::unordered_map<const Binding*,const ClassEntity*> checked_boolean_aliases_;
-    std::unordered_set<const ClassEntity*> inert_byte_records_;
+    std::unordered_map<const ClassEntity*,uint32_t> inert_byte_records_;
     std::unordered_set<const ClassEntity*> inert_opaque_classes_;
     std::unordered_set<const ClassEntity*> static_scalar_classes_;
     std::unordered_map<const FunctionEntity*,Definition> static_scalar_members_;
@@ -1099,6 +1099,11 @@ class Check {
            written->members.empty()||written->members.size>64)return false;
         const ClassEntity* cls=nullptr;
         std::vector<const DataMember*> fields;
+        // A completed earlier declaration is the only source of an
+        // embedded width. Never insert a partial shape or publish nested
+        // field permissions in the runtime object map.
+        std::vector<uint32_t> offsets;
+        uint32_t total=0,embedded=0,embedded_bytes=0;
         bool non_scalar_byte=false;
         for(const auto* d:written->members) {
             if(!d||!step(decl.location)||d->kind!=DeclKind::Simple)return false;
@@ -1115,9 +1120,23 @@ class Check {
             const bool byte=byte_type(field->type)||enum_type(field->type);
             const bool boolean=scalar(field->type)&&field->type->fundamental==FundamentalType::Bool&&
                 FundamentalTypeSize(field->type->fundamental,field->type->target)==1;
-            if(!byte&&!boolean)return false;
-            non_scalar_byte|=byte;
             const auto* owner=static_cast<const ClassEntity*>(scope->entity);
+            uint32_t width=1;
+            if(!byte&&!boolean) {
+                if(!checked_type(field->type)||field->type->kind!=TypeKind::Class)return false;
+                const auto* child=ClassOf(field->type);
+                const auto known=inert_byte_records_.find(child);
+                if(!child||child==owner||child->owner!=owner->owner||known==inert_byte_records_.end()||
+                   !child->type||field->type->canonical!=child->type->canonical||
+                   child->layout!=FactState::Done||!known->second)return false;
+                width=known->second;
+                ++embedded;
+                embedded_bytes+=width;
+            }
+            if(width>4096-total)return false;
+            offsets.push_back(total);
+            total+=width;
+            non_scalar_byte|=byte||embedded!=0;
             const auto* variable=static_cast<const VariableEntity*>(field);
             const auto* member=variable->data_member;
             const auto* lookup=graph_.names.find(scope,field->name);
@@ -1144,14 +1163,15 @@ class Check {
            !binding_identity(class_binding))return false;
         uint64_t size=0,alignment=0;
         if(!analyzer_.object_layout(cls->type,size,alignment)||cls->layout!=FactState::Done||
-           size!=fields.size()||alignment!=1||cls->contains_volatile||cls->contains_volatile_or_union)return false;
+           size!=total||alignment!=1||cls->contains_volatile||cls->contains_volatile_or_union)return false;
         const auto* member=cls->members;
         for(std::size_t i=0;i<fields.size();++i) {
-            if(member!=fields[i]||member->offset!=8*i)return false;
+            if(member!=fields[i]||member->offset!=8*offsets[i])return false;
             member=member->next;
         }
-        if(member||cls->last_member!=fields.back()||!inert_byte_records_.insert(cls).second)return false;
+        if(member||cls->last_member!=fields.back()||!inert_byte_records_.emplace(cls,total).second)return false;
         ++out_.inert_record_declaration_checks;out_.inert_record_field_checks+=fields.size();out_.inert_record_bytes+=size;
+        out_.inert_record_embedded_fields+=embedded;out_.inert_record_embedded_bytes+=embedded_bytes;
         return true;
     }
     void class_declaration(const ClassDecl& decl) {

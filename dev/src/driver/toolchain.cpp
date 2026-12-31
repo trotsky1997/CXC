@@ -3031,6 +3031,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->inert_record_declaration_checks+=result.inert_record_declaration_checks;
                 strict->inert_record_field_checks+=result.inert_record_field_checks;
                 strict->inert_record_bytes+=result.inert_record_bytes;
+                strict->inert_record_embedded_fields+=result.inert_record_embedded_fields;
+                strict->inert_record_embedded_bytes+=result.inert_record_embedded_bytes;
                 strict->inert_record_demand_checks+=result.inert_record_demand_checks;
                 strict->inert_value_primary_checks+=result.inert_value_primary_checks;
                 strict->inert_value_alias_template_checks+=result.inert_value_alias_template_checks;
