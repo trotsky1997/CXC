@@ -58,7 +58,7 @@
     // Each member has a bound declaration. A definition is either a deleted
     // special operation, the empty concrete constructor, or part of a
     // deferred template. No other concrete method body can enter this set.
-    const FunctionEntity* slot_method(const ClassEntity* c,const Decl* item,bool deleted=false) {
+    const FunctionEntity* unused_storage_method(const ClassEntity* c,const Decl* item,bool deleted) {
         if(!item||!step(item->location))return nullptr;
         const auto* td=item->kind==DeclKind::Template?static_cast<const TemplateDecl*>(item):nullptr;
         if(td) {
@@ -114,7 +114,11 @@
                    (head->defaults&&head->defaults[j])||(head->default_values&&head->default_values[j]))return nullptr;
             }
         }
-        return slot_.methods.insert(f).second?f:nullptr;
+        return f;
+    }
+    const FunctionEntity* slot_method(const ClassEntity* c,const Decl* item,bool deleted=false) {
+        const auto* f=unused_storage_method(c,item,deleted);
+        return f&&slot_.methods.insert(f).second?f:nullptr;
     }
     bool slot_immobile(const ClassEntity* c,const ClassSpecifier* w,unsigned index,const Identifier* field) {
         const auto* ctor=slot_method(c,w->members[index]);
@@ -330,12 +334,79 @@
         }
         return true;
     }
+    // A dependent byte/T union has no layout or live member at declaration
+    // time. Its optional special members are definitions only. Reject all
+    // template-id selections, even if the resulting class is never used.
+    const FunctionEntity* dormant_union_method(const ClassEntity* c,const Decl* item,bool ctor) {
+        if(!item||item->kind!=DeclKind::SpecialMember)return nullptr;
+        const auto& m=static_cast<const SpecialMemberDecl&>(*item);
+        const auto* d=m.declarator;
+        if(!m.specifiers.empty()||!d||d->name!=m.name||!m.name||m.name->global||
+           m.name->components.size!=1||m.name->last().template_keyword||m.name->last().has_arguments||
+           m.name->last().kind!=(ctor?NameComponentKind::Identifier:NameComponentKind::Destructor)||
+           (!ctor&&m.name->last().destructor_decltype)||m.name->last().identifier!=c->name||
+           d->attributes||d->abstract||d->nested||
+           d->pack!=PackPosition::None||!d->pointers.empty()||d->suffixes.size!=1)return nullptr;
+        const auto& fn=d->suffixes[0];
+        if(fn.kind!=DeclaratorSuffixKind::Function||!fn.parameters||!fn.parameters->parameters.empty()||
+           fn.parameters->ellipsis||fn.parameters->has_defaults||fn.qualifiers.size!=1||
+           fn.qualifiers[0].kind!=FunctionQualifierKind::Noexcept||fn.qualifiers[0].noexcept_operand)return nullptr;
+        const auto* f=unused_storage_method(c,item,false);
+        if(!f||f->constructor!=ctor||f->destructor==ctor||f->is_static||f->is_operator||
+           f->type->param_count||!f->body->body->items.empty()||f->scope->parent!=c->scope||
+           f->is_constexpr||f->is_explicit||!f->has_implicit_object()||!f->exception_spec||
+           f->init_count||f->inits||graph_.throw_specification(f))return nullptr;
+        return f;
+    }
+    bool dormant_storage_union(const TemplateDecl& t,const Scope* home,const ClassSpecifier* w) {
+        if((w->members.size!=2&&w->members.size!=4)||TemplateConstraint(t))return false;
+        const auto* c=inert_record_primary(t,home,w,1,false,TokenKind::KW_UNION);
+        if(!c||c->empty||c->member_count!=2||!c->members||c->members->ordinal||
+           !c->last_member||c->members->next!=c->last_member||c->last_member->next||
+           c->last_member->ordinal!=1||!step(t.location))return false;
+        const auto* tag=slot_field(c,w->members[0],c->members,Access::Public);
+        const auto* payload=slot_field(c,w->members[1],c->last_member,Access::Public);
+        const auto* p=c->templ->head->parameters[0];
+        if(!tag||!payload||tag==payload||tag->type->kind!=TypeKind::Fundamental||
+           tag->type->fundamental!=FundamentalType::UnsignedChar||!same_type(payload->type,p->type))return false;
+        for(unsigned i=0;i<2;++i) {
+            const auto& field=static_cast<const SimpleDecl&>(*w->members[i]);
+            const auto* dec=field.declarators[0].declarator;
+            if(!step(field.location)||dec->abstract||dec->nested||!dec->pointers.empty()||
+               !dec->suffixes.empty()||dec->pack!=PackPosition::None)return false;
+            const auto& specs=field.specifiers;
+            if(i==0) {
+                if(specs.size!=2||specs[0].kind!=DeclSpecKind::Keyword||specs[1].kind!=DeclSpecKind::Keyword||
+                   specs[0].keyword!=TokenKind::KW_UNSIGNED||specs[1].keyword!=TokenKind::KW_CHAR)return false;
+            }else if(specs.size!=1||specs[0].kind!=DeclSpecKind::Name||
+                     !expected_param_name(specs[0].name,p->name))return false;
+        }
+        const bool methods=w->members.size==4;
+        if(c->user_declared_constructor!=methods||c->not_aggregate!=methods)return false;
+        if(methods) {
+            const auto* ctor=dormant_union_method(c,w->members[2],true);
+            const auto* dtor=dormant_union_method(c,w->members[3],false);
+            // A dependent class may not have a concrete destructor slot yet.
+            // Check the bound body above without synthesizing any member.
+            if(!ctor||!dtor||(c->destructor&&dtor!=c->destructor)||ctor==dtor)return false;
+            const auto* init=ctor->body->ctor_initializer;
+            if(!init||init->initializers.size!=1)return false;
+            const auto& m=init->initializers[0];
+            if(!expected_param_name(m.name,tag->name)||m.braced||m.pack||m.list||m.arguments.size!=1||
+               !m.arguments[0]||m.arguments[0]->kind!=ExprKind::Literal||
+               !expected_literal(m.arguments[0],"0")||!step(m.location))return false;
+        }
+        if(!inert_class_templates_.insert(c).second)return false;
+        out_.lookup_identity_checks+=methods?5:3;
+        return true;
+    }
     bool slot_template(const TemplateDecl& td,const Scope* home) {
-        if(!slot_.place||!slot_.release||!td.declaration||td.declaration->kind!=DeclKind::Class||
-           !tag_mode(home)||slot_.owner)return false;
+        if(!td.declaration||td.declaration->kind!=DeclKind::Class||!tag_mode(home))return false;
         const auto& d=static_cast<const ClassDecl&>(*td.declaration);
         const auto* w=d.specifier.kind==DeclSpecKind::Class?d.specifier.class_specifier:nullptr;
         if(!w)return false;
+        if(w->key==TokenKind::KW_UNION)return dormant_storage_union(td,home,w);
+        if(!slot_.place||!slot_.release||slot_.owner)return false;
         if(!slot_.guard&&home==slot_.address->owner&&w->members.size==6) {
             const auto* c=inert_record_primary(td,home,w,1);
             return c&&slot_guard(w,c);
