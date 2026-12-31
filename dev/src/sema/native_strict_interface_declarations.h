@@ -2,6 +2,8 @@
 #pragma once
 
 #include "sema/analyzer.h"
+#include "sema/conversions.h"
+#include "sema/expression_facts.h"
 #include "sema/entity_records.h"
 #include "sema/semantic_graph.h"
 #include "sema/vtable_records.h"
@@ -21,11 +23,14 @@ class Declarations {
         const ClassEntity* type=nullptr;
         const FunctionEntity* create=nullptr;
         const FunctionEntity* message=nullptr;
+        const FunctionEntity* sized=nullptr;
+        const Binding* adapter=nullptr;
         const FunctionEntity* destroy=nullptr;
         const FunctionEntity* observe=nullptr;
     };
     std::unordered_map<const ClassEntity*,Record> seen_;
     const FunctionEntity* later_=nullptr;
+    unsigned later_count_=0;
     const FunctionEntity* delete_provider_=nullptr;
     const ClassEntity* deletion_root_=nullptr;
     bool deletion_observed_=false;
@@ -105,6 +110,7 @@ class Declarations {
             if(!f->defined||!f->body||!f->scope||f->scope->entity!=f||
                !f->definition_location||f->definition_ordinal<=b->ordinal)return false;
             if(!later_)later_=f;
+            ++later_count_;
         }
         note_demand(f,w->name->location);
         return found;
@@ -309,10 +315,12 @@ class Declarations {
         unsigned i=owns?2:0;
         if(!access(m[i])||!construct(c,m[i+1],Text)||!construct(c,m[i+2],String)||
            !construct(c,m[i+3],Copy)||!assign(c,m[i+4])||!destructor(r,m[i+5],base,true))return false;
-        if(!owns) {
+        r.message=s.function(static_cast<const SpecialMemberDecl*>(m[i+1])->declared);
+        r.adapter=static_cast<const SpecialMemberDecl*>(m[i+2])->declared;
+        if(!r.message||!r.adapter)return false;
+        if(owns)r.sized=s.function(static_cast<const SpecialMemberDecl*>(m[1])->declared);
+        else {
             r.observe=base->observe;
-            r.message=s.function(static_cast<const SpecialMemberDecl*>(m[i+1])->declared);
-            if(!r.message)return false;
             messages_.push_back(r.message);
         }
         return (!owns||observer(r,m[i+6],base,true))&&virtual_members(r);
@@ -439,6 +447,7 @@ class Declarations {
             v->key_function==r.destroy&&v->primary_base==r.type->bases&&!v->secondary_bases&&
             !v->virtual_base_count&&!v->virtual_bases&&!v->deleting_deallocator&&!v->vtable&&!v->group;
     }
+#include "sema/native_strict_exception_adapter.inc"
 public:
     explicit Declarations(Source& source):s(source) {}
     bool active() const {return !seen_.empty();}
@@ -468,8 +477,10 @@ public:
             s.unknown(UINT32_MAX,"unmatched exception deallocation provider");
         if(deletion_root_&&!deletion_observed_)
             s.unknown(UINT32_MAX,"unmatched virtual deallocation layout");
-        if(later_)s.unknown(later_->definition_location-1,"out-of-line constructor lacks an independent body proof");
+        if(!adapter_finish())s.unknown(later_?later_->definition_location-1:UINT32_MAX,
+                                       "out-of-line constructor lacks an independent body proof");
         for(const auto& entry:materialized_) {
+            if(adapters_.closed&&adapter_member(entry.first))continue;
             if(entry.first!=accounted&&entry.first!=invalid&&entry.first!=range)
                 s.unknown(entry.second,"member demand on declaration-only interface requires a runtime proof");
         }
@@ -499,7 +510,9 @@ public:
         const Record* base=nullptr;
         if(!hierarchy(c,*w,base))return false;
         if(w->members.size<4) {
-            if(!literal_leaf(r,*w,base))return false;
+            if(w->members.size==3&&w->members[2]->kind==DeclKind::SpecialMember) {
+                if(!adapter_leaf(r,*w,base))return false;
+            }else if(!literal_leaf(r,*w,base))return false;
         }else if(w->members.size==4) {
             if(!simple_interface(r,*w,base)||!virtual_members(r))return false;
         }else if(!message_interface(r,*w,base))return false;

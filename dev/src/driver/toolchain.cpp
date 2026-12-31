@@ -2733,7 +2733,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<const sema::FunctionEntity*> dormant_searches;
             std::vector<const sema::FunctionEntity*> dormant_text_fold;
             std::vector<const sema::FunctionEntity*> dormant_scalar;
-            std::vector<const sema::FunctionEntity*> dormant_strings;
+            std::vector<const sema::FunctionEntity*> dormant_strings,dormant_adapters;
             std::vector<const sema::VariableEntity*> dormant_string_limits;
             std::vector<const sema::FunctionEntity*> dormant_floats;
             std::vector<const sema::FunctionEntity*> dormant_exceptions,dormant_unique,dormant_shared;
@@ -3349,6 +3349,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->dormant_text_fold_functions+=dormant_text_fold.size();
                 dormant_scalar=std::move(result.dormant_scalar_projections);
                 strict->dormant_scalar_projections+=dormant_scalar.size();
+                dormant_adapters=std::move(result.dormant_adapter_functions);
+                strict->dormant_adapter_functions+=dormant_adapters.size();
+                strict->dormant_adapter_edges+=result.dormant_adapter_edges;
+                strict->dormant_adapter_roots+=result.dormant_adapter_roots;
                 dormant_strings=std::move(result.dormant_string_functions);
                 dormant_string_limits=std::move(result.dormant_string_limits);
                 strict->dormant_string_functions+=dormant_strings.size();
@@ -3698,7 +3702,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 }
                 strict->dormant_float_absent+=unique.size();
             }
-            if(strict&&(!dormant_strings.empty()||!dormant_string_limits.empty())) {
+            if(strict&&(!dormant_strings.empty()||!dormant_string_limits.empty()||!dormant_adapters.empty())) {
                 // 127 members, one implicit destructor, one allocator
                 // constructor, 19 operators/templates and two exceptions.
                 bool closed=dormant_strings.size()==150&&dormant_string_limits.size()==2&&
@@ -3711,6 +3715,13 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 for(const auto* f:dormant_strings)
                     if(!f||f->used||!unique.insert(f).second||f==dormant_throw||f==throw_ctor||
                        lowering.has_function_entry(f)||lowering.existing_function_symbol(f)!=lowir::kNoId)closed=false;
+                const auto string_count=unique.size();
+                // Eight adapter bodies, the implicit virtual destructor,
+                // two private delegates and one public ABI text overload.
+                if(!dormant_adapters.empty()&&dormant_adapters.size()!=12)closed=false;
+                for(const auto* f:dormant_adapters)
+                    if(!f||f->used||f->definition_demanded||!unique.insert(f).second||f==dormant_throw||f==throw_ctor||
+                       lowering.has_function_entry(f)||lowering.existing_function_symbol(f)!=lowir::kNoId)closed=false;
                 for(const auto* v:dormant_string_limits)
                     if(!v||!v->is_static||!v->is_constexpr||
                        lowering.existing_variable_symbol(v)!=lowir::kNoId)closed=false;
@@ -3721,7 +3732,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     strict->findings.push_back({"CXN0001","owning string declarations have overlapping or emitted entities",path,0,0,true});
                     return strict_result(invocation,*strict);
                 }
-                strict->dormant_string_absent+=unique.size()+dormant_string_limits.size();
+                strict->dormant_string_absent+=string_count+dormant_string_limits.size();
+                strict->dormant_adapter_absent+=unique.size()-string_count;
             }
             if(strict&&(dormant_throw||throw_ctor)) {
                 bool closed=dormant_throw&&throw_ctor&&dormant_throw!=throw_ctor&&

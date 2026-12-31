@@ -277,6 +277,7 @@ struct NativeStrictReport {
     std::size_t dormant_view_methods=0,absent_view_methods=0,dormant_view_failure_calls=0;
     std::size_t dormant_text_fold_functions=0,dormant_text_fold_edges=0,dormant_text_fold_absent=0;
     std::size_t dormant_scalar_projections=0,dormant_scalar_absent=0;
+    std::size_t dormant_adapter_functions=0,dormant_adapter_edges=0,dormant_adapter_roots=0,dormant_adapter_absent=0;
     std::size_t dormant_string_functions=0,dormant_string_limits=0,dormant_string_absent=0;
     std::size_t dormant_string_edges=0,dormant_string_incoming=0,dormant_string_roots=0;
     std::size_t dormant_float_functions=0,dormant_float_edges=0,dormant_float_absent=0;
@@ -495,11 +496,16 @@ struct NativeStrictReport {
          (!empty_translation_unit&&dormant_search_functions==8&&dormant_search_edges==5&&dormant_search_not_lowered==8)) &&
         (borrowed_table_absent?(!empty_translation_unit&&borrowed_table_uses==2):!borrowed_table_uses)&&
         unused_terminators==absent_terminators&&(!empty_translation_unit||!unused_terminators)&&
+        ((!dormant_adapter_functions&&!dormant_adapter_edges&&!dormant_adapter_roots&&!dormant_adapter_absent)||
+         (dormant_adapter_functions==12&&dormant_adapter_edges==12&&dormant_adapter_roots==7&&
+          dormant_adapter_absent==12&&dormant_string_functions==150)) &&
         ((!dormant_string_functions&&!dormant_string_limits&&!dormant_string_absent&&!dormant_string_edges&&
           !dormant_string_incoming&&!dormant_string_roots&&dormant_float_functions!=20)||
          (!empty_translation_unit&&dormant_string_functions==150&&dormant_string_limits==2&&
-          dormant_string_absent==152&&dormant_string_edges==325&&dormant_string_incoming==273&&
-          dormant_string_roots==24&&dormant_throw_helpers==1&&dormant_float_functions==20&&
+          dormant_string_absent==152&&dormant_string_edges==325&&
+          dormant_string_incoming==(dormant_adapter_functions?277u:273u)&&
+          dormant_string_roots==(dormant_adapter_functions?26u:24u)&&
+          dormant_throw_helpers==1&&dormant_float_functions==20&&
           dormant_decimal_methods>=100&&dormant_view_methods>=37&&inline_owner_classes>=2)) &&
         ((!dormant_text_fold_functions&&!dormant_text_fold_edges&&!dormant_text_fold_absent)||
          (!empty_translation_unit&&dormant_text_fold_functions==2&&dormant_text_fold_edges==1&&
@@ -762,6 +768,11 @@ struct NativeStrictReport {
         if(unused_terminators)out
             << ",\"unusedNoreturnDeclarations\":" << unused_terminators
             << ",\"unusedNoreturnAbsent\":" << absent_terminators;
+        if(dormant_adapter_functions)out
+            << ",\"dormantAdapterFunctions\":" << dormant_adapter_functions
+            << ",\"dormantAdapterEdges\":" << dormant_adapter_edges
+            << ",\"dormantAdapterRoots\":" << dormant_adapter_roots
+            << ",\"dormantAdapterAbsent\":" << dormant_adapter_absent;
         if(dormant_string_functions)out
             << ",\"dormantStringFunctions\":" << dormant_string_functions
             << ",\"dormantStringLimits\":" << dormant_string_limits

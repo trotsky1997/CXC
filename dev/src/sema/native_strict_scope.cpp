@@ -968,6 +968,9 @@ class Check {
                 if(root&&node->call&&f==out_.dormant_throw_constructor&&node==f->demand_node) {
                     node=node->next;continue;
                 }
+                if(root&&node->call&&text_owner_.closed&&interfaces_.adapter_root(node)) {
+                    node=node->next;continue;
+                }
                 if(root&&node->call&&text_owner_.closed&&text_owner_.roots.contains(f)) {
                     node=node->next;continue;
                 }
@@ -3745,6 +3748,10 @@ class Check {
                 if(pending.empty()||pending.back().lexical!=item.lexical||
                    !enum_import(static_cast<const UsingDecl&>(*d),item.lexical,pending.back().declaration))
                     unknown(d->location,"namespace directive outside checked parameter lookup");
+                break;
+            case DeclKind::SpecialMember:
+                if(!interfaces_.adapter_definition(static_cast<const SpecialMemberDecl&>(*d),item.lexical))
+                    unknown(d->location,"out-of-line special member outside checked exception adapters");
                 break;
             case DeclKind::NamespaceAlias:namespace_alias(static_cast<const NamespaceAliasDecl&>(*d));break;
             case DeclKind::UsingDeclaration:using_declaration(static_cast<const UsingDecl&>(*d));break;

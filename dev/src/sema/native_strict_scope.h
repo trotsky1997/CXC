@@ -143,6 +143,8 @@ struct NativeStrictScopeResult
     std::vector<const FunctionEntity*> dormant_exception_functions;
     std::vector<const FunctionEntity*> dormant_text_fold;
     std::vector<const FunctionEntity*> dormant_scalar_projections;
+    std::vector<const FunctionEntity*> dormant_adapter_functions;
+    std::size_t dormant_adapter_edges=0,dormant_adapter_roots=0;
     std::vector<const FunctionEntity*> dormant_string_functions;
     std::vector<const VariableEntity*> dormant_string_limits;
     std::size_t dormant_string_edges=0,dormant_string_incoming=0,dormant_string_roots=0;

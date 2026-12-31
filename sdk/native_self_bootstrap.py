@@ -1482,11 +1482,17 @@ def checked_string_declarations(s):
     fields=("dormantStringFunctions","dormantStringLimits","dormantStringEdges",
             "dormantStringIncoming","dormantStringRoots","dormantStringAbsent")
     keys={k for k in s if k.startswith("dormantString")}
+    adapter=("dormantAdapterFunctions","dormantAdapterEdges","dormantAdapterRoots","dormantAdapterAbsent")
+    clients={k for k in s if k.startswith("dormantAdapter")}
+    if clients and (clients!=set(adapter) or any(type(s[k]) is not int for k in adapter) or
+                    tuple(s[k] for k in adapter)!=(12,12,7,12)):
+        return False
     if not keys:
-        return s.get("dormantFloatFunctions")!=20
+        return not clients and s.get("dormantFloatFunctions")!=20
     if keys!=set(fields) or "emptyTranslationUnit" in s or any(type(s[k]) is not int for k in fields):
         return False
-    return (tuple(s[k] for k in fields)==(150,2,325,273,24,152) and
+    expected=(150,2,325,277,26,152) if clients else (150,2,325,273,24,152)
+    return (tuple(s[k] for k in fields)==expected and
             s.get("dormantFloatFunctions")==20 and checked_float_predicates(s) and
             checked_decimal_methods(s) and s.get("dormantDecimalMethods",0)>=100 and
             checked_view_methods(s) and s.get("dormantViewMethods",0)>=37 and
