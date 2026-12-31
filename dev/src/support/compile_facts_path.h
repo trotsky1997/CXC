@@ -7,6 +7,7 @@
 #if __STDC_HOSTED__
 #include "support/path_identity.h"
 #else
+#include <cx/errno.hpp>
 #include <cx/filesystem_path_native.hpp>
 #endif
 
@@ -61,10 +62,22 @@ inline bool compile_paths_alias(const std::string& first, const std::string& sec
 	return !a_error && !b_error && a_path == b_path;
 #else
 	cx_fs_info a{}, b{};
-	if (cx_fs_status(first.c_str(), first.size(), true, &a) == 0 && a.type == CX_FS_REGULAR &&
-		cx_fs_status(second.c_str(), second.size(), true, &b) == 0 && b.type == CX_FS_REGULAR && a.device == b.device &&
-		a.inode == b.inode)
-		return true;
+    const int left = cx_fs_status(first.c_str(), first.size(), true, &a);
+    const int right = cx_fs_status(second.c_str(), second.size(), true, &b);
+    const bool file_a = !left && a.type == CX_FS_REGULAR;
+    const bool file_b = !right && b.type == CX_FS_REGULAR;
+    if (file_a && file_b) return a.device == b.device && a.inode == b.inode;
+    // A missing absolute output that does not climb out of a missing
+    // directory cannot resolve to the same file as a regular input. This
+    // is the common header vs new output case. Keep the original resolver
+    // for missing/../leaf, relative names, errors and two not-yet-written
+    // paths, resolving links before reducing any parent components.
+    const auto simple_missing = [](const std::string& s, int status) {
+        return status == CX_ENOENT && !s.empty() && s.front() == '/' &&
+               s.find("/..") == std::string::npos;
+    };
+    if ((file_a && simple_missing(second, right)) ||
+        (file_b && simple_missing(first, left))) return false;
 	std::filesystem::path a_path, b_path;
 	return resolve_compile_path(first, a_path) && resolve_compile_path(second, b_path) && a_path == b_path;
 #endif

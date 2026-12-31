@@ -38,5 +38,14 @@ int main()
 		return 15;
 	if (!compile_paths_alias("dir-link/missing/../out", "real/child/out"))
 		return 16;
+	const auto leaf = std::filesystem::absolute("real/leaf", ec).native();
+	const auto fresh = std::filesystem::absolute("real/.build-new", ec).native();
+	const auto reduced = std::filesystem::absolute("real/missing/../leaf", ec).native();
+	if (ec || compile_paths_alias(fresh, leaf) || compile_paths_alias(leaf, fresh))
+		return 17;
+	if (!compile_paths_alias(leaf, reduced) || !compile_paths_alias(reduced, leaf))
+		return 18;
+	if (!compile_paths_alias(leaf, std::filesystem::absolute("hard-link", ec).native()))
+		return 19;
 	return 42;
 }
