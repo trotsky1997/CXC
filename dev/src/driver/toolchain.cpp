@@ -2731,6 +2731,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<const sema::FunctionEntity*> inline_owners;
             std::vector<const sema::FunctionEntity*> dormant_predicates;
             std::vector<const sema::FunctionEntity*> dormant_searches;
+            std::vector<const sema::FunctionEntity*> dormant_scalar;
             std::vector<const sema::FunctionEntity*> dormant_floats;
             std::vector<const sema::FunctionEntity*> dormant_exceptions,dormant_unique,dormant_shared;
             const sema::FunctionEntity *dormant_throw=nullptr,*throw_ctor=nullptr;
@@ -3341,6 +3342,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 dormant_searches=std::move(result.dormant_searches);
                 strict->dormant_search_functions+=dormant_searches.size();
                 strict->dormant_search_edges+=result.dormant_search_edges;
+                dormant_scalar=std::move(result.dormant_scalar_projections);
+                strict->dormant_scalar_projections+=dormant_scalar.size();
                 dormant_floats=std::move(result.dormant_float_functions);
                 strict->dormant_float_functions+=dormant_floats.size();
                 strict->dormant_float_edges+=result.dormant_float_edges;
@@ -3617,6 +3620,22 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     return strict_result(invocation,*strict);
                 }
                 strict->dormant_predicates_not_lowered+=isolated_predicates.size();
+            }
+            if(strict&&!dormant_scalar.empty()) {
+                std::unordered_set<const sema::FunctionEntity*> unique;
+                bool closed=(dormant_scalar.size()==4||dormant_scalar.size()==5)&&
+                    !invocation.strict_program&&!invocation.ownership&&!invocation.provisional_runtime&&
+                    !provider&&!importer&&!program_unit&&!program_sites&&!expected_collection;
+                for(const auto* f:dormant_scalar)
+                    if(!f||!unique.insert(f).second||f->used||f->definition_demanded||f->odr_use_observations||
+                       f->demand_node||f->demands||lowering.has_function_entry(f)||
+                       lowering.existing_function_symbol(f)!=lowir::kNoId)closed=false;
+                for(const auto& definition:emitted)if(unique.count(definition.entity))closed=false;
+                if(!closed) {
+                    strict->findings.push_back({"CXN0001","scalar projection requires a closed non-emitted unit",path,0,0,true});
+                    return strict_result(invocation,*strict);
+                }
+                strict->dormant_scalar_absent+=unique.size();
             }
             if(strict&&!dormant_floats.empty()) {
                 // Three readers, fifteen predicates and one implicit move.

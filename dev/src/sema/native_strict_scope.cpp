@@ -38,6 +38,19 @@ struct NativeStrictTemplateAudit {
     static uint32_t default_point(const Analyzer& a,const TemplateHead* h,unsigned i) {
         return a.added_default_ordinal(h,i);
     }
+    // Inspect precisely the type the parser recorded before the parameter's
+    // own declaration. Do not re-run lookup or instantiate a default here.
+    static const ClassEntity* default_class(Analyzer& a,const TemplateHead* h,unsigned i) {
+        if(!h||i>=h->count||!h->defaults||!h->defaults[i]||
+           !h->default_scopes||!h->default_scopes[i])return nullptr;
+        const auto* hit=a.unbound_defaults_.find(DefaultKey{h->defaults[i],h->default_scopes[i]});
+        const auto* t=hit?*hit:nullptr;
+        return t&&!t->cv&&t->kind==TypeKind::Class?ClassOf(t):nullptr;
+    }
+    static bool paired_characters(Analyzer& a,const ClassEntity* cls) {
+        return a.existing_unary_class_specialization(cls,a.types_.fundamental(FundamentalType::Char))&&
+               a.existing_unary_class_specialization(cls,a.types_.fundamental(FundamentalType::WcharT));
+    }
     // A read of the actual allocation lookup cache, never a new query.
     static const Type* new_alignment(const Analyzer& a) {return a.alignment_type_;}
     static const Entity* existing_family(Analyzer& a,const ClassEntity* primary,
@@ -859,12 +872,12 @@ class Check {
         return true;
     }
     bool check_opaque_demand(const FunctionEntity* f) {
-        if(!callable_.owner&&inert_opaque_classes_.empty()&&type_tags_.empty()&&iterator_traits_.empty()&&
+        if(!projections_.primary&&!callable_.owner&&inert_opaque_classes_.empty()&&type_tags_.empty()&&iterator_traits_.empty()&&
            !interfaces_.active()&&!forwards_.active()&&!emit_.digits&&!decimal_.primary&&!floats_.extended&&!mb_.record)return true;
         if(!inert_opaque_classes_.empty())++out_.sdk_inert_opaque_demand_checks;
         bool declaration_only=false,interface_type=false;
         const auto blocked=[&](const ClassEntity* c) {
-            interface_type=callable_class(c)||interfaces_.contains(c)||forwards_.contains(c)||unit_family_class(c)||view_family(c)||borrowed_family(c)||
+            interface_type=projection_class(c)||callable_class(c)||interfaces_.contains(c)||forwards_.contains(c)||unit_family_class(c)||view_family(c)||borrowed_family(c)||
                 (c&&(c==emit_.digits||c==emit_.record||c==decimal_.primary||c==floats_.extended||c==mb_.record||stream_class(c)||
                      (formatting_.primary&&c->templ&&c->templ->pattern==formatting_.primary)||
                      (decimal_.primary&&c->templ&&c->templ->pattern==decimal_.primary)));
@@ -928,8 +941,9 @@ class Check {
         if(!render_finish())unknown(UINT32_MAX,"unaccounted decimal conversion caller");
         if(!decimal_finish())unknown(UINT32_MAX,"unaccounted decimal specialization or demand");
         if(!view_finish())unknown(UINT32_MAX,"incomplete or demanded view formation");
+        if(!stream_forward_complete())unknown(UINT32_MAX,"incomplete stream alias or policy specialization");
         if(!unit_finish())unknown(UINT32_MAX,"incomplete or demanded character-policy template family");
-        if(!callable_.owner&&!mb_.record&&!floats_.extended&&!decimal_.primary&&!forwards_.active()&&!interfaces_.active()&&!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
+        if(!projections_.primary&&!callable_.owner&&!mb_.record&&!floats_.extended&&!decimal_.primary&&!forwards_.active()&&!interfaces_.active()&&!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
            inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty()&&
            default_probes_.empty()&&inert_class_templates_.empty()&&type_tags_.empty())return;
         const auto audit=[&](const DemandList* node,bool root) {
@@ -1563,6 +1577,7 @@ class Check {
 #include "sema/native_strict_multibyte.inc"
 #include "sema/native_strict_stream_position.inc"
 #include "sema/native_strict_code_units.inc"
+#include "sema/native_strict_stream_forward.inc"
 #include "sema/native_strict_view_forms.inc"
 #include "sema/native_strict_view_realization.inc"
 #include "sema/native_strict_view_writer.inc"
@@ -1589,6 +1604,7 @@ class Check {
 #include "sema/native_strict_borrowed_range.inc"
 #include "sema/native_strict_common_range.inc"
 #include "sema/native_strict_algorithm_dispatch.inc"
+#include "sema/native_strict_facade_scalar.inc"
 #include "sema/native_strict_callable_dispatch.inc"
 #include "sema/native_strict_pair_source.inc"
 #include "sema/native_strict_mask.inc"
@@ -3627,6 +3643,7 @@ class Check {
                     !expected_provider_unexpected_template(td,item.lexical)&&
                     !expected_provider_primary_template(td,item.lexical)&&
                     !expected_provider_void_forward_template(td,item.lexical)&&
+                    !projection_specialization(td,item.lexical)&&
                     !callable_declaration(td,item.lexical)&&
                     !algorithm_declaration(td,item.lexical)&&
                     !access_declaration(td,item.lexical)&&
@@ -3679,6 +3696,7 @@ class Check {
             case DeclKind::StaticAssert:
                 if(!sc_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
                    !expected_provider_identity_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
+                   !projection_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
                    !float_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical)&&
                    !abi_constant_assertion(static_cast<const StaticAssertDecl&>(*d),item.lexical))
                     unknown(d->location,"declaration outside native scalar scope");

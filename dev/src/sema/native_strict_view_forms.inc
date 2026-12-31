@@ -179,8 +179,9 @@
            f->partial||f->definition_state!=FactState::NotStarted))return false;
         if(c==views_.dependent) {
             if(key.primary!=units_.policy||key.count!=1||f->argument_count!=1||key.arguments!=f->arguments||
-               !f->dependent||f->dependent_repeats!=2||!f->primary_arguments||views_.dependent_seen||
-               f->specialization_location!=views_.default_point||!same_type(key.arguments[0],views_.unit->type))
+               !f->dependent||f->dependent_repeats!=2+stream_extra(c)||!f->primary_arguments||views_.dependent_seen||
+               f->specialization_location!=(c==streams_.policy[0].dependent&&streams_.policy[0].first?
+                    streams_.policy[0].first:views_.default_point)||!same_type(key.arguments[0],views_.unit->type))
                 return false;
             views_.dependent_seen=true;
             return true;

@@ -388,6 +388,8 @@
         return true;
     }
     bool unit_instance(const SpecializationKey& key,const Entity* e,bool opaque_source) {
+        if(!views_.primary&&e&&e==streams_.policy[0].dependent)
+            return !opaque_source&&forwards_.instance(key,e);
         if(!units_.policy||!key.primary||(key.primary!=units_.policy&&key.primary!=units_.family&&
             key.primary!=units_.position->templ->pattern))
             return opaque_source||forwards_.instance(key,e);
@@ -404,7 +406,7 @@
            // request only for that same narrow explicit specialization.
            f->dependent_repeats!=unsigned(views_.primary&&key.primary==units_.policy)+
                2u*unsigned(view_complete_&&c==units_.narrow)+unsigned(forwards_.narrow_alias(c))+
-               unsigned(c==units_.position&&stream_.alias)||f->definition||
+               unsigned(c==units_.position&&stream_.alias)+stream_extra(c)||f->definition||
            f->definition_parameters||c->owner!=f->pattern->owner||c->name!=f->pattern->name)return false;
         if(c==units_.position) {
             if(units_.position_seen)return false;

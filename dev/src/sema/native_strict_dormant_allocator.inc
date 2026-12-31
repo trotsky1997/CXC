@@ -732,13 +732,15 @@
         const auto* f=c?c->templ:nullptr;
         if(!alloc_class(p))return !f||!alloc_class(f->pattern);
         if(!f||f->pattern!=p||f->arguments!=key.arguments||key.count!=1||f->argument_count!=1)return false;
+        const unsigned streams=stream_extra(c);
+        if(f->dependent_repeats==UINT8_MAX)return false;
         if(c==alloc_.concrete) {
-            if(alloc_.concrete_seen||f->dependent||f->dependent_repeats==UINT8_MAX||
-               alloc_.requests!=1u+f->dependent_repeats)return false;
+            if(alloc_.concrete_seen||f->dependent||alloc_.requests+streams!=1u+f->dependent_repeats)return false;
             alloc_.concrete_seen=true;return true;
         }
         auto it=alloc_.forms.find(c);
-        if(it==alloc_.forms.end()||it->second!=1u+f->dependent_repeats)return false;
+        if(it==alloc_.forms.end())return streams==1u+f->dependent_repeats;
+        if(it->second+streams!=1u+f->dependent_repeats)return false;
         alloc_.forms.erase(it);
         return true;
     }

@@ -63,19 +63,19 @@ class Forwards {
            !s.invoke_component(n->last(),count)||!f||f->role!=TemplateRole::Specialization||
            !declarations_.contains(f->pattern)||!s.invoke_tag(f->pattern,owner,n->last())||
            f->dependent||f->argument_count!=count||!f->arguments||!s.same_type(c->type,t)||
-           f->pattern->templ->head->count!=count||
+           f->pattern->templ->head->count!=count||s.streams_.heads.contains(f->pattern)||
            f->alias_stand_in||f->partial||f->explicit_instantiation||f->extern_instantiation||
            f->primary_arguments||!argument(n->last().arguments[0],f->arguments[0]))return nullptr;
         if(count==1&&c->complete&&f->explicit_specialization&&c->key==TokenKind::KW_STRUCT) {
             if(narrow_||!f->pattern||f->pattern->owner!=owner)return nullptr;
             const bool defined=s.units_.narrow==c;
-            if(!defined&&f->specialization_location!=n->last().location)return nullptr;
+            if(!defined&&!s.stream_substituted_first(c)&&f->specialization_location!=n->last().location)return nullptr;
             first_policy_request_=defined?0u:n->last().location;
             narrow_=c;
             narrow_site_=&site;
             return c;
         }
-        if(f->specialization_location!=n->last().location)return nullptr;
+        if(f->specialization_location!=n->last().location&&!(count==1&&s.stream_substituted_first(c)))return nullptr;
         if(c->complete||c->scope||c->layout!=FactState::NotStarted||f->definition||
            f->definition_parameters||f->definition_state!=FactState::NotStarted||f->explicit_specialization)
             deferred_=&site;
@@ -83,6 +83,9 @@ class Forwards {
     }
 public:
     explicit Forwards(Source& source):s(source){}
+    bool explicit_policy(const ClassEntity* c) const {
+        return c&&(c==narrow_||expected_.contains(c));
+    }
     bool active() const {return !declarations_.empty();}
     bool contains(const ClassEntity* c) const {
         return declarations_.contains(c)||(c&&c->templ&&declarations_.contains(c->templ->pattern));
@@ -122,6 +125,12 @@ public:
         const auto* scope=h->parameters[0]->owner;
         if(!scope||scope->parent!=owner||scope->kind!=ScopeKind::TemplateParameters||scope->directives)return false;
         if(declarations_.contains(c))return policy_repeat(t,c,h);
+        if(h->count>=2&&h->defaults&&h->defaults[1]&&!f->partial_positions&&
+           t.parameters->parameters[1]&&t.parameters->parameters[1]->default_type) {
+            if(!s.stream_forward_declaration(t,c)||!declarations_.insert(c).second)return false;
+            ++s.out_.lookup_identity_checks;
+            return true;
+        }
         const bool candidate=c->key==TokenKind::KW_CLASS&&h->count==2&&f->partial_positions==2&&
             !f->partials&&!f->definition&&!c->complete&&!c->scope&&h->defaults&&!h->defaults[0]&&h->defaults[1];
         for(unsigned i=0;i<h->count;++i) {
@@ -184,6 +193,15 @@ public:
         completions_.erase(it);
         return true;
     }
+    bool transfer_projection(const ClassEntity* primary) {
+        const auto* f=primary?primary->templ:nullptr;
+        if(!f||!f->head||f->head->count!=1||primary->key!=TokenKind::KW_STRUCT||
+           primary->complete||primary->scope||f->definition||f->partials||f->partial_positions||
+           (f->head->defaults&&f->head->defaults[0])||repeated_==primary)return false;
+        for(const auto* c:expected_)
+            if(!s.step(UINT32_MAX)||!c||!c->templ||c->templ->pattern==primary)return false;
+        return declarations_.erase(primary)==1;
+    }
     bool transfer_callable(const ClassEntity* primary) {
         // A verified completion accounts for every use of the forward
         // declaration. No pending opaque alias can change hands silently.
@@ -231,6 +249,7 @@ public:
         const auto* name=s.invocation_name(d.type);
         if(!name||name->components.empty())return false;
         const unsigned count=name->last().arguments.size;
+        if(count==1)return s.stream_forward_alias(d,owner,name);
         if(count<2||count>4)return false;
         const auto* outer=formation(name,b->type,owner,d,count);
         if(!outer)return false;
@@ -255,16 +274,23 @@ public:
         if(!e||e->kind!=EntityKind::Class)return false;
         const auto* c=static_cast<const ClassEntity*>(e);
         const auto* f=c->templ;
-        return f&&f->pattern==key.primary&&f->arguments==key.arguments&&f->argument_count==key.count&&
-            !f->dependent_repeats&&expected_.erase(c)==1;
+        if(!f||f->pattern!=key.primary)return false;
+        if(s.streams_.heads.contains(f->pattern))return s.stream_forward_key(key,c);
+        if(f->arguments!=key.arguments||f->argument_count!=key.count||f->dependent_repeats==UINT8_MAX)return false;
+        return 1u+f->dependent_repeats==s.stream_extra(c)+expected_.erase(c);
     }
     bool narrow_alias(const ClassEntity* c) const {return narrow_&&narrow_==c;}
     unsigned policy_point(const ClassEntity* c,unsigned written) const {
+        if(s.stream_substituted_first(c))return 0;
         return narrow_alias(c)&&first_policy_request_?first_policy_request_:written;
     }
     bool earlier_view(const ClassEntity* c) const {return c&&declarations_.contains(c);}
     void finish() {
-        if(repeated_&&(!narrow_||repeated_!=s.units_.policy||narrow_->templ->pattern!=repeated_))
+        const auto& streams=s.streams_.policy[0];
+        const bool paired=streams.primary&&streams.primary==s.units_.policy&&
+            streams.concrete[0]&&streams.concrete[0]==s.units_.narrow;
+        if(repeated_&&(!paired||repeated_!=streams.primary)&&
+           (!narrow_||repeated_!=s.units_.policy||narrow_->templ->pattern!=repeated_))
             s.unknown(repeat_site_->location,"duplicate unpaired opaque policy declaration");
         if(narrow_&&(!repeated_||narrow_!=s.units_.narrow||narrow_->templ->pattern!=s.units_.policy))
             s.unknown(narrow_site_->location,"unproved specialization of an opaque policy argument");

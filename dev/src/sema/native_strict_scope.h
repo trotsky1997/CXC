@@ -141,6 +141,7 @@ struct NativeStrictScopeResult
     std::size_t dormant_search_edges=0;
     // Only complete if the lowering owner independently verifies absence.
     std::vector<const FunctionEntity*> dormant_exception_functions;
+    std::vector<const FunctionEntity*> dormant_scalar_projections;
     std::vector<const FunctionEntity*> dormant_float_functions;
     std::size_t dormant_float_edges=0;
     std::size_t dormant_exception_edges=0;

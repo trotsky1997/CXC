@@ -50,6 +50,10 @@
            f->explicit_specialization||f->explicit_instantiation||f->extern_instantiation||f->alias_stand_in||
            !same_type(b->type,cls->type)||!analyzer_.existing_unary_class_specialization(cls,h->parameters[0]->type))
             return false;
+        // A wrapper admits a single dependent key and no concrete one.
+        // Leave an opaque policy with two concrete character requests for
+        // exact alias reconciliation, including earlier explicit aliases.
+        if(!f->definition&&NativeStrictTemplateAudit::paired_characters(analyzer_,cls))return false;
         // The graph already contains later definitions. A forward witness
         // may form the exact dependent argument, never authorize completion.
         // Retain the independently checked declaration-only obligation:
