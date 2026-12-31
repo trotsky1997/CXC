@@ -393,9 +393,14 @@
         return callback&&(emitter?emit_enroll(target,callback,sink->type):writer_enroll(target,callback,sink->type))&&
             view_roots_.emplace(f,target).second;
     }
+    bool emitter_member(const FunctionEntity* f) const {
+        return f&&emit_.pattern&&(f==emit_.pattern||(formatting_.primary&&PatternOf(f)==emit_.pattern));
+    }
     bool writer_instance(const SpecializationKey& k,const Entity* e) {
+        if(!formatter_key(k,e))return false;
         if(writers_.empty()||!k.primary||k.primary->kind!=EntityKind::Function||
-           (!writers_.contains(static_cast<const FunctionEntity*>(k.primary))&&k.primary!=emit_.pattern))return true;
+           (!writers_.contains(static_cast<const FunctionEntity*>(k.primary))&&
+            !emitter_member(static_cast<const FunctionEntity*>(k.primary))))return true;
         if(!e||e->kind!=EntityKind::Function)return false;
         const auto* f=static_cast<const FunctionEntity*>(e);
         return (writer_instances_.contains(f)||emit_instances_.contains(f))&&f->primary==k.primary&&k.count==1&&

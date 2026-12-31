@@ -24,7 +24,8 @@
     } emit_;
     ViewSet emit_instances_;
     bool emission_complete() const {
-        return !emit_.digits||(emit_.record&&emit_.pattern&&emit_.block&&!emit_instances_.empty());
+        return !emit_.digits||(emit_.record&&emit_.pattern&&emit_.block&&
+                             (!emit_instances_.empty()||formatting_.primary));
     }
     static bool emit_keyword(const Expr* e,TokenKind keyword) {
         return e&&e->kind==ExprKind::KeywordLiteral&&static_cast<const KeywordLiteralExpr*>(e)->keyword==keyword;
@@ -50,7 +51,9 @@
         switch(field) {
         case S::Text:case S::Buffer:return search_word(s,K::KW_CHAR);
         case S::Mark:return search_word(s,K::KW_CHAR)&&search_type(t,SearchType::PlainChar);
-        case S::Mantissa:return emit_.digits&&view_named(s,emit_.digits->name)&&same_type(t,emit_.digits->type);
+        case S::Mantissa:
+            if(formatting_.primary)return formatter_mantissa(s,t);
+            return emit_.digits&&view_named(s,emit_.digits->name)&&same_type(t,emit_.digits->type);
         case S::Special:case S::Alternate:case S::Negative:
             return search_word(s,K::KW_BOOL)&&search_type(t,SearchType::Bool);
         case S::Count:case S::Point:case S::Exponent:case S::Split:case S::Actual:case S::Start:case S::Magnitude:
@@ -141,7 +144,10 @@
             emit_.declarations=fields;
             return true;
         }
-        const auto* m=w->members[5];
+        return emit_pattern(fields,c,owner,w->members[5]);
+    }
+    bool emit_pattern(EmitFrame& fields,const ClassEntity* c,const Scope* owner,const Decl* m) {
+        using K=TokenKind;
         if(!m||m->kind!=DeclKind::Template)return false;
         const auto& t=static_cast<const TemplateDecl&>(*m);
         if(!t.declaration||t.declaration->kind!=DeclKind::Function)return false;
@@ -188,7 +194,8 @@
         if(!a.sink)return true;
         const auto* x=e->facts;
         const auto* c=x->conversion;
-        return checked_type(x->type)&&!x->entity&&!(x->flags&~uint32_t(kNullLiteral|kImplicit))&&
+        const uint32_t origin=formatting_.primary?kDependentUse|kValueDependentUse:0;
+        return checked_type(x->type)&&!x->entity&&!(x->flags&~(uint32_t(kNullLiteral|kImplicit)|origin))&&
             (!c||(c->form==ConversionForm::Standard&&!c->after&&!c->argument&&!c->constructor&&!c->ambiguous));
     }
     const BinaryExpr* emit_binary(const EmitFrame& a,const Expr* e,TokenKind op,bool assignment=false) {
@@ -454,16 +461,24 @@
                          const FunctionEntity* target) {
         using K=TokenKind;
         const auto* decl=f->parameters->parameters[1];
-        if(!emit_.record||target->primary!=emit_.pattern||!arg->type||arg->type->kind!=TypeKind::LValueReference||
+        if(!emit_.record||!emitter_member(target->primary)||!arg->type||arg->type->kind!=TypeKind::LValueReference||
            !arg->type->element||arg->type->element->cv!=kConst||
-           !same_type(arg->type->element->unqualified,emit_.record->type)||decl->specifiers.size!=2||
+           decl->specifiers.size!=2||
            !search_word(decl->specifiers[0],K::KW_CONST)||decl->specifiers[1].kind!=DeclSpecKind::Name||
            !cast_reference_declarator(decl->declarator,K::OP_AMP,false,false))return false;
         const auto* n=decl->specifiers[1].name;
         if(!plain_name(n)||n->typename_keyword||n->components.size<2||n->components.size>5||
-           n->last().identifier!=emit_.record->name||
            !element_namespace(f->scope,n,emit_.record->owner,n->components.size-1)||
            call.callee->kind!=ExprKind::Member)return false;
+        if(formatting_.primary) {
+            const auto* first=formatting_.entries[0].alias;
+            const unsigned slot=first&&first->name==n->last().identifier?0:1;
+            auto& entry=formatting_.entries[slot];
+            if(!entry.alias||entry.alias->name!=n->last().identifier||
+               !same_type(entry.alias->type,arg->type->element->unqualified)||
+               !formatter_layout(entry,slot)||entry.method!=target->primary)return false;
+        }else if(n->last().identifier!=emit_.record->name||
+                 !same_type(arg->type->element->unqualified,emit_.record->type))return false;
         const auto& member=static_cast<const MemberExpr&>(*call.callee);
         if(member.op!=K::OP_DOT||!expected_param_name(member.member,target->name)||
            !writer_id(member.base,arg->entity,true)||!same_type(member.base->facts->type,arg->type->element))
@@ -474,12 +489,17 @@
     }
     bool emit_enroll(const FunctionEntity* f,const FunctionEntity* sink,const Type* arg) {
         const auto* source=emit_.pattern;
+        EmitFrame frame=emit_.declarations;
+        if(formatting_.primary) {
+            const auto& entry=formatting_.entries[f&&f->primary==formatting_.entries[0].method?0:1];
+            source=entry.method;
+            frame=entry.frame;
+        }
         if(!source||!f||!sink||f->primary!=source||f->templated||!f->instantiated||!f->definition_demanded||
            f->instantiation!=FactState::Done||f->definition_location!=source->definition_location||
            f->owner!=source->owner||f->name!=source->name||f->parameters!=source->parameters||
            !f->body||f->body->body==source->body->body||!ArgumentsOf(f)||!same_type(ArgumentsOf(f)[0],arg))
             return false;
-        EmitFrame frame=emit_.declarations;
         frame.fn=f;
         frame.sink=sink;
         if(!emit_body(frame)||!same_type(f->type->params[0]->element,arg)||!frame.pad||

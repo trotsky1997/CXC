@@ -718,6 +718,7 @@ class Check {
         const auto blocked=[&](const ClassEntity* c) {
             interface_type=interfaces_.contains(c)||forwards_.contains(c)||unit_family_class(c)||view_family(c)||
                 (c&&(c==emit_.digits||c==emit_.record||c==decimal_.primary||
+                     (formatting_.primary&&c->templ&&c->templ->pattern==formatting_.primary)||
                      (decimal_.primary&&c->templ&&c->templ->pattern==decimal_.primary)));
             declaration_only=type_tags_.contains(c)||iterator_traits_.contains(c)||
                 (c&&c->templ&&iterator_traits_.contains(c->templ->pattern));
@@ -1404,6 +1405,7 @@ class Check {
 #include "sema/native_strict_view_realization.inc"
 #include "sema/native_strict_view_writer.inc"
 #include "sema/native_strict_view_emitter.inc"
+#include "sema/native_strict_decimal_formatter.inc"
 #include "sema/native_strict_decimal_digits.inc"
 #include "sema/native_strict_decimal_expansion.inc"
 #include "sema/native_strict_dormant_search.inc"
@@ -3451,6 +3453,7 @@ class Check {
                     !forwards_.declaration(td,item.lexical)&&
                     !unit_template(td,item.lexical)&&
                     !view_template(td,item.lexical)&&
+                    !formatter_template(td,item.lexical)&&
                     !writer_template(td,item.lexical)&&
                     !decimal_template(td,item.lexical)&&
                     !expansion_template(td,item.lexical)&&
@@ -3472,6 +3475,7 @@ class Check {
                 if(!summaries_) {
                     fixed_storage_use(a,item.lexical);
                     if(!sequence_concrete_alias(a,item.lexical)&&
+                       !formatter_alias(a,item.lexical)&&
                        !decimal_alias(a,item.lexical)&&
                        !view_alias(a,item.lexical)&&!forwards_.policy_alias(a,item.lexical)&&!new_type_alias(a,item.lexical)&&
                        !alloc_alias(a,item.lexical)&&

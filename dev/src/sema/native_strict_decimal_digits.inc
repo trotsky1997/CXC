@@ -475,7 +475,7 @@
                 if(!f||!methods.insert(f).second)return false;
                 active|=f->definition_demanded;
             }
-            if(!active)return false;
+            if(!active&&!formatting_.embedded.contains(c))return false;
         }
         for(const auto& item:decimal_.layouts)if(!decimal_.keys.contains(item.first))return false;
         if(methods.empty())return decimal_.external.empty()&&decimal_.local.empty();
