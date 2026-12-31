@@ -220,7 +220,9 @@
         }
         const bool alloc=f->operator_token==TokenKind::KW_NEW;
         const auto& items=d.body.body->items;
-        if(new_pointer(sig->params[1])) {
+        if(slot_.address&&ClassOf(sig->params[1])==slot_.address) {
+            if(!slot_operator(d,f,b->next,alloc))return false;
+        }else if(new_pointer(sig->params[1])) {
             if(alloc?(items.size!=1||!new_argument(inert_return(items[0]),b->next,true)):!items.empty())return false;
         }else {
             if(!new_dispatch(sig->params[1])||items.size!=1||!items[0])return false;

@@ -597,6 +597,7 @@ class Check {
 #include "sema/native_strict_record_elements.inc"
 #include "sema/native_strict_dispatch_tag.inc"
 #include "sema/native_strict_new_declarations.inc"
+#include "sema/native_strict_inline_slot.inc"
 #include "sema/native_strict_sequence.inc"
 #include "sema/native_strict_integer_comparison.inc"
 #include "sema/native_strict_dormant_concepts.inc"
@@ -3284,7 +3285,8 @@ class Check {
                 break;
             }
             case DeclKind::Class:
-                if(!interfaces_.declaration(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                if(!slot_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
+                   !interfaces_.declaration(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !range_.comparator(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !inert_opaque_forward(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !tag_class(static_cast<const ClassDecl&>(*d),item.lexical)&&
@@ -3391,6 +3393,7 @@ class Check {
                     !dormant_concept(td,item.lexical)&&
                     !sequence_declaration(td,item.lexical)&&
                     !tag_template(td,item.lexical)&&
+                    !slot_template(td,item.lexical)&&
                     !element_declaration(td,item.lexical)&&
                     !forwards_.declaration(td,item.lexical)&&
                     !unit_template(td,item.lexical)&&
@@ -3819,6 +3822,7 @@ public:
         for(const auto& tls:out_.checked_tls)if(!tls.reads&&!tls.writes)
             unknown(UINT32_MAX,"private TLS declaration lacks a direct checked access");
         check_inert_demands();
+        if(out_.findings.empty()&&!complete_slot())unknown(UINT32_MAX,"inline storage demand or incomplete declaration-only slot");
         if(!audit_dormant_predicates())
             unknown(UINT32_MAX,"classification predicate has external demand without a runtime proof");
         finish_byte_graph();
