@@ -43,12 +43,22 @@
         ++out_.lookup_identity_checks;
         return true;
     }
+    bool default_observer_demand(const FunctionEntity* f) const {
+        return !default_probes_.empty()&&(default_probes_.contains(f)||
+            default_probes_.contains(f->primary)||default_probes_.contains(PatternOf(f)));
+    }
     bool inert_function_demand(const FunctionEntity* f) const {
-        return !inert_functions_.empty()&&(inert_functions_.contains(f)||
-            inert_functions_.contains(f->primary)||inert_functions_.contains(PatternOf(f)));
+        return default_observer_demand(f)||(!inert_functions_.empty()&&(inert_functions_.contains(f)||
+            inert_functions_.contains(f->primary)||inert_functions_.contains(PatternOf(f))));
     }
     bool audit_inert_functions() {
-        if(inert_functions_.empty())return true;
+        if(inert_functions_.empty()&&default_probes_.empty())return true;
+        if(!default_probes_.empty())for(const auto* v:analyzer_.demanded_variables()) {
+            if(!step(UINT32_MAX))return false;
+            if(!v||default_probes_.contains(v)||(v->templ&&default_probes_.contains(v->templ->pattern))) {
+                unknown(UINT32_MAX,"storage demand on a declaration-only default probe");return false;
+            }
+        }
         for(const auto& [f,pattern]:inert_functions_) {
             if(!step(f->definition_location-1))return false;
             if((!pattern.exchange()&&!transform_mask(pattern.transform,transform_lref|transform_rref))||
@@ -59,6 +69,9 @@
         }
         for(const auto* f:analyzer_.explicit_instantiations()) {
             if(!step(UINT32_MAX))return false;
+            if(f&&default_observer_demand(f)) {
+                unknown(UINT32_MAX,"explicit instantiation of a declaration-only default probe observer");return false;
+            }
             if(!f||inert_function_demand(f)) {
                 const bool exchange=f&&f->primary&&inert_functions_.contains(f->primary)&&
                     inert_functions_.at(f->primary).exchange();
@@ -67,8 +80,10 @@
             }
         }
         const FunctionEntity* selected=nullptr;
-        if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,budget_,selected)) {
-            if(selected)unknown(selected->definition_location-1,inert_functions_.at(selected).exchange()?
+        const VariableEntity* probe=nullptr;
+        if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,default_probes_,budget_,selected,probe)) {
+            if(probe)unknown(probe->templ->location,"specialization of a declaration-only default probe or observer");
+            else if(selected)unknown(selected->definition_location-1,inert_functions_.at(selected).exchange()?
                 "specialization of a declaration-only exchange template":
                 "specialization of a declaration-only reference cast template");
             else unknown(UINT32_MAX,"cannot complete bounded function template specialization audit");

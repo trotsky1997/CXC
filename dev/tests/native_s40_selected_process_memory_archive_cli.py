@@ -12,7 +12,8 @@ def member(data,wanted):
         assert data[cursor+58:cursor+60]==b"\x60\n" and cursor+60+size<=len(data)
         if name!=b"/":members.append((name,cursor+60,size))
         cursor+=60+size+size%2
-    assert cursor==len(data) and len(members)==1 and members[0][0]==wanted+b"/"
+    expected=[b"platform.obj/", b"physmem.obj/"] if wanted==b"platform.obj" else [wanted+b"/"]
+    assert cursor==len(data) and [name for name,_,_ in members]==expected
     return members[0][1:]
 
 def elf_sections(data,wanted):

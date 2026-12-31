@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <string>
 
+#include "lowir/definition_text.h"
 #include "lowir/program.h"
 
 namespace lowir {
@@ -26,7 +27,7 @@ bool write_program_file(const Program& program, const std::string& path);
 class DefinitionStream : public DefinitionSink
 {
 public:
-	DefinitionStream() : spill_(nullptr), spilled_(0), failed_(false) {}
+	DefinitionStream() = default;
 	~DefinitionStream();
 
 	DefinitionStream(const DefinitionStream&) = delete;
@@ -35,23 +36,13 @@ public:
 	// Appends the definition's text (the program's order of definitions
 	// is the order of appends unless reordered).
 	void append(const Program& program, SymbolId function) override;
-	void reorder(const std::vector<uint32_t>& appends) override { order_ = appends; }
-	bool empty() const { return buffer_.empty() && spill_ == nullptr; }
-	// Copies the section to `file`; false on a write failure.
+	void reorder(const std::vector<uint32_t>& appends) override { text_.reorder(appends); }
+	bool empty() const { return text_.empty(); }
+	// Returns false if the spill or destination could not be used.
 	bool copy_to(std::FILE* file);
 
 private:
-	bool copy_range(std::FILE* file, uint64_t first, uint64_t last);
-
-	std::string buffer_;
-	std::FILE* spill_;
-	// Bytes in the spill file (the buffer follows them), each append's
-	// first byte, and the order to copy the appends in (empty: as
-	// appended).
-	uint64_t spilled_;
-	std::vector<uint64_t> starts_;
-	std::vector<uint32_t> order_;
-	bool failed_;
+	detail::DefinitionText text_;
 };
 
 bool write_program_file(const Program& program, DefinitionStream& definitions, const std::string& path);

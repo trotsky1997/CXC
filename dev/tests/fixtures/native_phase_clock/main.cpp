@@ -16,6 +16,9 @@ static bool bounds() {
     if(cxc_native_clock::checked_nanoseconds(maximum/scale,maximum%scale+1,value)||value!=maximum)return false;
     if(cxc_native_clock::checked_nanoseconds(maximum/scale+1,0,value)||value!=maximum)return false;
     if(!cxc_native_clock::checked_nanoseconds(3,21,value)||value!=3000000021ULL)return false;
+    if(cxc::support::phase_elapsed_ns({2},{1},value)||value!=3000000021ULL)return false;
+    if(!cxc::support::phase_elapsed_ns({maximum},{maximum},value)||value)return false;
+    if(!cxc::support::phase_elapsed_ns({0},{maximum},value)||value!=maximum)return false;
     double elapsed=7;
     if(phase_elapsed_ms({5},{4},elapsed)||elapsed!=7)return false;
     if(!phase_elapsed_ms({maximum},{maximum},elapsed)||elapsed!=0)return false;

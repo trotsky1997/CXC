@@ -32,6 +32,9 @@ struct NativeStrictTemplateAudit {
         c=a.function_constraint(f);
         return c==a.template_constraint(HeadOf(f));
     }
+    static bool unconstrained(const Analyzer& a,const TemplateHead* h) {
+        return !a.template_constraint(h);
+    }
     enum class Role { RemoveReference,Forward,EnumExchange,UnionExchange };
     struct Pattern {
         Role role;
@@ -39,25 +42,38 @@ struct NativeStrictTemplateAudit {
         bool exchange() const {return role==Role::EnumExchange||role==Role::UnionExchange;}
     };
     using Patterns=std::unordered_map<const FunctionEntity*,Pattern>;
+    // Both the variable and its unevaluated observer are declaration-only.
+    using Probes=std::unordered_map<const Entity*,const VariableEntity*>;
     static bool none_selected(const Analyzer& analyzer,
-                              const Patterns& patterns,
-                              std::size_t& budget,const FunctionEntity*& selected) {
+                              const Patterns& patterns,const Probes& probes,
+                              std::size_t& budget,const FunctionEntity*& selected,const VariableEntity*& probe) {
         const auto& cache=analyzer.specializations_;
         const auto slots=cache.capacity();
         if(slots>budget)return false;
         budget-=slots;
         // One use can specialize both an exchange and its move helper.
         // Diagnostics must not depend on the specialization table order.
-        const auto note=[&](const FunctionEntity* f) {
-            if(f&&patterns.contains(f)&&(!selected||f->definition_location<selected->definition_location))selected=f;
+        const auto note=[&](const Entity* primary) {
+            if(!primary)return;
+            if(!probes.empty()) {
+                const auto it=probes.find(primary);
+                if(it!=probes.end()&&(!probe||it->second->templ->location<probe->templ->location))probe=it->second;
+            }
+            if(primary->kind!=EntityKind::Function)return;
+            const auto* f=static_cast<const FunctionEntity*>(primary);
+            if(patterns.contains(f)&&(!selected||f->definition_location<selected->definition_location))selected=f;
         };
         const bool complete=cache.visit_bounded(slots,[&](const SpecializationKey& key,Entity* const& entity) {
             if(!key.primary||!entity)return false;
-            if(key.primary->kind==EntityKind::Function)note(static_cast<const FunctionEntity*>(key.primary));
+            note(key.primary);
             if(entity->kind==EntityKind::Function)note(static_cast<const FunctionEntity*>(entity)->primary);
+            if(!probes.empty()&&entity->kind==EntityKind::Variable) {
+                const auto* t=static_cast<const VariableEntity*>(entity)->templ;
+                if(t)note(t->pattern);
+            }
             return true;
         });
-        return complete&&!selected;
+        return complete&&!selected&&!probe;
     }
 };
 namespace {
@@ -430,8 +446,10 @@ class Check {
     using InertRole=NativeStrictTemplateAudit::Role;
     using InertPattern=NativeStrictTemplateAudit::Pattern;
     NativeStrictTemplateAudit::Patterns inert_functions_;
+    NativeStrictTemplateAudit::Probes default_probes_;
 #include "sema/native_strict_reference_cast.inc"
 #include "sema/native_strict_exchange.inc"
+#include "sema/native_strict_default_probe.inc"
 #include "sema/native_strict_inert_function.inc"
     bool type_only_template(const TemplateDecl& t) {
         const auto* list=t.parameters;
@@ -557,7 +575,7 @@ class Check {
         if(!audit_cv_compositions()||!audit_unary_predicates()||!audit_remove_pointer_patterns()||
            !audit_inert_functions())return;
         if(inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
-           inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty())return;
+           inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty()&&default_probes_.empty())return;
         const auto audit=[&](const DemandList* node) {
             while(node) {
                 if(!step(UINT32_MAX))return;
@@ -609,7 +627,7 @@ class Check {
             (allow_mixed_storage&&type_only_mixed_union(t))||type_only_cv_composition(t)||
             type_only_cv_composed_forward(t)||inert_value_primary(t)||inert_value_alias_template(t);
     }
-    void template_pattern(const TemplateDecl& t) {
+    void template_pattern(const TemplateDecl& t,const TemplateDecl*& fresh_prototype) {
         const auto* list=t.parameters;
         if(!list) {unknown(t.location,"template head outside native basic function scope");return;}
         if(list->parameters.empty()){explicit_specialization(t);return;}
@@ -661,8 +679,12 @@ class Check {
                 unknown(t.location,"semantic template head outside native basic concrete substitution");return;
             }
         }
+        if(default_probes_.contains(primary)) {
+            unknown(t.location,"redeclaration of a declaration-only default probe observer");return;
+        }
         auto [it,inserted]=template_patterns_.emplace(primary,constrained);
         if(!inserted)it->second=it->second || constrained;
+        else if(!constrained&&d->kind==DeclKind::Simple)fresh_prototype=&t;
     }
     // Called only with the actual selected typed FunctionEntity from a
     // direct call. A demanded, completed same-TU instantiation must have
@@ -2983,8 +3005,11 @@ class Check {
     void collect(const TranslationUnit& tree) {
         struct Item {const Decl* declaration;const Scope* lexical;};
         std::vector<Item> pending;
+        const TemplateDecl* fresh_prototype=nullptr;
         for(uint32_t i=tree.declarations.size;i>0;--i)pending.push_back({tree.declarations[i-1],graph_.global});
         while(!pending.empty()) {
+            const auto* previous=fresh_prototype;
+            fresh_prototype=nullptr;
             const auto item=pending.back();pending.pop_back();
             const auto* d=item.declaration;
             if(!d || !step(d->location))return;
@@ -3088,7 +3113,8 @@ class Check {
                     !expected_provider_unexpected_template(td,item.lexical)&&
                     !expected_provider_primary_template(td,item.lexical)&&
                     !expected_provider_void_forward_template(td,item.lexical)&&
-                    !inert_function_template(td,item.lexical))template_pattern(td);
+                    !inert_function_template(td,item.lexical)&&
+                    !inert_default_probe(td,item.lexical,previous))template_pattern(td,fresh_prototype);
                 break;}
             case DeclKind::Alias:{const auto& a=static_cast<const AliasDecl&>(*d);
                 if(!summaries_) {

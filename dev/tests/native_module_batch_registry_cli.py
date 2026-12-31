@@ -86,6 +86,9 @@ def main():
             assert aggregate["bmiBytesWritten"]==aggregate["bmiBytesRead"]==sum(files[n+".bmi"].stat().st_size for n in ("alpha","beta")),aggregate
             assert aggregate["bmiReuses"]==3 and aggregate["importRequests"]==4 and aggregate["moduleReuses"]==1,aggregate
             assert aggregate["typedBindings"]==aggregate["importedCalls"]==3 and aggregate["objectBytes"]==sum(f.stat().st_size for f in objects),aggregate
+            times=[unit["elapsedNs"] for unit in aggregate["units"]]
+            assert len(times)==4 and all(type(ns) is int and ns>=0 for ns in times),times
+            assert type(aggregate["elapsedNs"]) is int and aggregate["elapsedNs"]>=sum(times),aggregate
             observed[label]["aggregate"]=aggregate
             executable=root/(label+"-app")
             invoke(label+"-internal-link",[*base,"--linker=cxclinker",*objects,"-o",executable])

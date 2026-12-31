@@ -46,7 +46,7 @@ def main():
     app=out/"phase.app";facts=out/"link.json"
     step("link",[*flags,*objs,obj,"--linker=cxclinker","--link-facts",facts,"-o",app])
     proof=json.loads(facts.read_text())["proof"]
-    assert proof["accepted"] and proof["validatedImage"] and proof["sdkPlatformMembersDecoded"]==1
+    assert proof["accepted"] and proof["validatedImage"] and proof["sdkPlatformMembersDecoded"]==2
     assert proof["sdkPlatformMembersSelected"]==(1 if a.installed else 0)
     raw,q=step("target",[app],42,"execve,clock_gettime,clock_settime")
     duration=re.fullmatch(rb"phase (\d+)\n",q.stdout)

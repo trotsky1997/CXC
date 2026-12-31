@@ -2569,9 +2569,10 @@ void Analyzer::note_user_provided(const FunctionEntity* function, const syntax::
 	if (owner->kind != ScopeKind::Class)
 		return;
 	ClassEntity* entity = static_cast<ClassEntity*>(owner->entity);
-	// CWG1518: an explicit constructor excludes aggregate initialization,
-	// including one defaulted on its first declaration.
-	entity->not_aggregate = entity->not_aggregate || (function->constructor && function->is_explicit);
+	// C++20 excludes any user-declared constructor, even one first
+	// defaulted or deleted. Earlier editions exclude explicit constructors
+	// (CWG1518) and the user-provided constructors handled below.
+	entity->not_aggregate = entity->not_aggregate || (function->constructor && (cxx20_ || function->is_explicit));
 	if (initializer != nullptr &&
 		(initializer->kind == syntax::InitializerKind::Default || initializer->kind == syntax::InitializerKind::Delete))
 		return;

@@ -104,6 +104,7 @@ namespace driver {
 // regular payload can be atomically renamed within its parent; no fsync
 // or proof against concurrent hostile parent/leaf mutation.
 class NativeOutputTransaction {
+    friend class NativeLinkTransactionFile;
     std::string target_,directory_,staged_;
     union SinkStorage {
         unsigned char empty;

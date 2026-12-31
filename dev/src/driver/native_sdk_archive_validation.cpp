@@ -800,6 +800,7 @@ bool validate_native_sdk_platform_archive(const std::vector<uint8_t>& bytes,
       "_ZN2cx6native12open_captureEPKcm","_ZN2cx6native13close_captureERi",
       "_ZN2cx6native19remove_capture_fileEPKcm","_ZN2cx6native24remove_capture_directoryEPKcm",
       "_ZN2cx6native26output_destination_allowedEPKcm","_ZN2cx6native21publish_staged_outputEPKcmS2_m",
+      "_ZN2cx6native20retain_output_backupEPKcmS2_m",
       "_ZN2cx6native21read_stack_soft_limitERy","_ZN2cx6native17read_monotonic_nsERy",
       "_ZN2cx6native21read_realtime_secondsERx","_ZN2cx6native17read_peak_rss_kibERy"};
     std::vector<archive::Member> members;std::string why;

@@ -35,7 +35,9 @@ def unit(body, header="type_traits_core"):
 
 def main():
     parser = StrictCheck.parser(__doc__)
-    parser.add_argument("--before-swap", action="store_true", help="Verify the older SDK2 four-refusal gate")
+    stage = parser.add_mutually_exclusive_group()
+    stage.add_argument("--before-swap", action="store_true", help="Verify the older SDK2 four-refusal gate")
+    stage.add_argument("--before-default", action="store_true", help="Verify the older SDK3 two-refusal gate")
     args = parser.parse_args()
     check = StrictCheck(__doc__, args)
     directory = check.work
@@ -51,7 +53,7 @@ def main():
 
     # Verify one exact stage of the complete header, never a range of outcomes.
     diagnostics = compile_source("sdk", "#include <cx/utility_core.hpp>\nint main(){return 42;}\n", REFUSED)
-    remaining = [29, 41, 61, 68] if args.before_swap else [61, 68]
+    remaining = [29, 41, 61, 68] if args.before_swap else [61, 68] if args.before_default else [68]
     require(all(Path(r["file"]).resolve() == check.headers / "cx/utility_core.hpp" and r["message"] == REFUSED
                 for r in diagnostics) and [r["line"] for r in diagnostics] == remaining, diagnostics)
 
@@ -131,7 +133,7 @@ int call(){return other(1);}"""))
     require(any(Path(r["file"]).resolve() == directory / "grouped.cpp" and r["line"] == 3
                 and r["message"] == REFUSED for r in diagnostics), "grouped template was admitted")
     print("Native reference cast declarations passed, main only, exit 42, "
-          f"{len(bad_patterns)+len(uses)+6} targeted refusals, {len(remaining)} remaining utility_core.hpp refusals")
+          f"{len(bad_patterns)+len(uses)+6} targeted refusals, remaining utility_core.hpp lines {remaining}")
 
 
 if __name__ == "__main__":

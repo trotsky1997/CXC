@@ -40,7 +40,7 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
+#include "support/phase_clock.h"
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -259,11 +259,6 @@ bool machine_code_option(const std::string& option, Invocation& invocation)
 	invocation.general_regs_only = true;
 	invocation.optimizer.vectorize = false;
 	return true;
-}
-
-double milliseconds_since(std::chrono::steady_clock::time_point start)
-{
-	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 }
 
 bool starts_with(const std::string& value, const char* prefix)
@@ -1931,7 +1926,7 @@ struct GroupedExpectedSourceCollection {
     std::array<NativeProgramGroupedPending,2> pending{};
 };
 bool lower_source(const Input& input, const Invocation& invocation, lower::ProgramLowering& lowering, UnitWork& work,
-	double& front_ms, std::chrono::steady_clock::time_point start, NativeStrictReport* strict = nullptr,
+	double& front_ms, cxc::support::PhaseMark start, NativeStrictReport* strict = nullptr,
     std::vector<std::string>* strict_dependencies = nullptr, StrictObjectRegions* strict_objects = nullptr,
     StrictMutableRegions* mutable_regions=nullptr,StrictIntegerFunctions* integer_functions=nullptr,
     cxc::gpu_compile::NativeProgramUnitSites* program_sites=nullptr,
@@ -2781,7 +2776,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 if (strict_dependencies) *strict_dependencies=std::move(headers);
                 else write_side_dependencies(invocation,path,headers);
             }
-			front_ms += milliseconds_since(start);
+			front_ms += cxc::support::milliseconds_since(start);
 			if (invocation.syntax_only && invocation.compile_facts_output.empty() && !invocation.native_strict)
 				return true;
             std::vector<lower::ProgramLowering::DefinitionIdentity> emitted;
@@ -4191,7 +4186,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
     std::vector<uint8_t>* strict_elf = nullptr,const std::string* program_facts_stage=nullptr,
     std::vector<uint8_t>* program_elf_image=nullptr,NativeProgramGroupedOwnership* grouped_ownership=nullptr)
 {
-	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+	const cxc::support::PhaseMark start = cxc::support::phase_now();
 	lowir::Program program;
 	lower::ProgramLowering lowering(program);
 	native::ObjectStats stats;
@@ -4320,7 +4315,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     if(source==sources.begin&&!expected_collection.caller_attempted) {
                         if(expected_collection.candidate_attempted&&!expected_collection.captures[0].observed())
                             return finish_expected_collection();
-                        unit_start=std::chrono::steady_clock::now();
+                        unit_start=cxc::support::phase_now();
                         continue;
                     }
                     if(expected_collection.candidate_attempted&&expected_collection.captures[0].observed()&&
@@ -4462,7 +4457,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             if(collect_expected)++expected_collection.lowered_units;
             if(expected_collection.provider_pending)return finish_expected_collection();
 			if (source + 1 != sources.end)
-				unit_start = std::chrono::steady_clock::now();
+				unit_start = cxc::support::phase_now();
 		}
         if (invocation.syntax_only && invocation.compile_facts_output.empty() && !proof_audit)
             return true;
@@ -5021,7 +5016,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 		return expected_collection.provider_pending?finish_expected_collection():false;
 	}
 	if (invocation.stats) {
-		report_unit(object.path, front_ms, milliseconds_since(start) - front_ms, stats, work, object,lowering.counters());
+		report_unit(object.path, front_ms, cxc::support::milliseconds_since(start) - front_ms, stats, work, object,lowering.counters());
         sema::report_native_typed_facts_stats(std::cerr,object.path,invocation.typed_facts_result);
     }
 	report_census(stats);
@@ -5477,7 +5472,7 @@ int compile_module_importer(Invocation& invocation)
 // actual validated provider readbacks, not text or supplied assertions.
 int compile_module_batch(Invocation& invocation)
 {
-    const auto start=std::chrono::steady_clock::now();
+    const auto start=cxc::support::phase_now();
     const auto fail=[](const std::string& e){std::cerr<<"ERROR: "<<e<<'\n';return EXIT_FAILURE;};
     NativeModuleBatch batch;
     std::string error;
@@ -5509,7 +5504,7 @@ int compile_module_batch(Invocation& invocation)
     invocation.report_original_outputs=outputs;
     const uint32_t edition=invocation.preprocessor.cxx_edition;
     for(auto& u:batch.units) {
-        const auto unit_start=std::chrono::steady_clock::now();
+        const auto unit_start=cxc::support::phase_now();
         invocation.inputs={Input{Input::Kind::Source,u.source,false,false}};
         invocation.output=private_path(u.object);
         invocation.report_original_object=u.object;
@@ -5534,13 +5529,11 @@ int compile_module_batch(Invocation& invocation)
             status=compile_module_importer(invocation);
         }
         if(status!=EXIT_SUCCESS)return status;
-        u.elapsed_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now()-unit_start).count();
+        u.elapsed_ns=cxc::support::nanoseconds_since(unit_start);
         if(!u.object_bytes)return fail("native module batch missing actual verified object");
     }
     if(registry.reads()!=batch.providers)return fail("native module batch missing actual provider read-back");
-    const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(
-        std::chrono::steady_clock::now()-start).count();
+    const auto elapsed=cxc::support::nanoseconds_since(start);
     {
         std::ofstream file(private_path(invocation.module_batch_facts),std::ios::binary);
         write_native_module_batch_facts(file,batch,edition,registry.reads(),registry.records(),registry.bytes(),elapsed);
@@ -6387,7 +6380,7 @@ bool lower_wasm_source(
 {
 	UnitWork work;
 	double front_ms = 0;
-	const auto start = std::chrono::steady_clock::now();
+	const auto start = cxc::support::phase_now();
 	if (!lower_source(input, invocation, lowering, work, front_ms, start))
 		return false;
 	if (final_source)
@@ -6395,7 +6388,7 @@ bool lower_wasm_source(
 #if CPPGM_TELEMETRY_ENABLED
 	if (invocation.stats)
 		std::cerr << "cppgm wasm frontend stats " << input.name << ": front_ms=" << front_ms
-				  << " lower_ms=" << milliseconds_since(start) - front_ms << " specializations=" << work.specializations
+				  << " lower_ms=" << cxc::support::milliseconds_since(start) - front_ms << " specializations=" << work.specializations
 				  << " instantiated_functions=" << work.instantiated_functions << " resolutions=" << work.resolutions
 				  << " candidates=" << work.candidates << std::endl;
 #endif

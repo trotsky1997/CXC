@@ -332,7 +332,7 @@ def main():
         raise ValueError("compiler lacks exact Native freestanding system_error scope")
     if freestanding_fs_paths and version.get("freestandingFsPathsScope")!="native-counted-fs-paths-v2":
         raise ValueError("compiler lacks exact Native freestanding fs_paths scope")
-    if freestanding_platform and version.get("freestandingPlatformScope")!="native-linux-platform-paths-v1":
+    if freestanding_platform and version.get("freestandingPlatformScope")!="native-linux-platform-paths-v2":
         raise ValueError("compiler lacks exact Native freestanding platform scope")
     if freestanding_functional and version.get("freestandingFunctionalScope")!="native-bounded-functional-v1":
         raise ValueError("compiler lacks exact Native freestanding functional scope")

@@ -55,7 +55,7 @@ def main():
     key="output" if a.output_api_only else "platform"
     component="freestanding-"+key
     rec=discovery["components"][component];archive=Path(rec["archive"])
-    original=archive.read_bytes();assert archive.is_relative_to(sdk) and rec["archiveMembers"]==1 and len(original)==rec["archiveBytes"]
+    original=archive.read_bytes();assert archive.is_relative_to(sdk) and rec["archiveMembers"]==(1 if a.output_api_only else 2) and len(original)==rec["archiveBytes"]
     if not a.output_api_only:
         for name,old in LITERALS.items():wrong_literal(original,name,old)
     out=a.directory.resolve();out.mkdir(parents=True,exist_ok=False);start=time.monotonic();events=[]

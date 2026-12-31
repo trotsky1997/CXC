@@ -62,11 +62,15 @@ int main() {
 
 
 def main():
-    check = StrictCheck(__doc__)
+    parser = StrictCheck.parser(__doc__)
+    parser.add_argument("--before-default", action="store_true", help="Verify the older SDK3 two-refusal gate")
+    args = parser.parse_args()
+    check = StrictCheck(__doc__, args)
     ordinary(check)
     _, summary, rows = check.compile_source("sdk", "#include <cx/utility_core.hpp>\nint main(){return 42;}", REFUSED)
+    remaining = [61, 68] if args.before_default else [68]
     require(all(Path(r["file"]).resolve() == check.headers / "cx/utility_core.hpp" and r["message"] == REFUSED
-                for r in rows) and [r["line"] for r in rows] == [61, 68], rows)
+                for r in rows) and [r["line"] for r in rows] == remaining, rows)
     if check.sysroot:
         require(summary["sdkHeaderInputs"] == 13, "installed utility header inputs")
 
@@ -147,7 +151,7 @@ def main():
     require(any(Path(r["file"]).resolve() == check.work / "grouped.cpp" and r["line"] == 3
                 and r["message"] == REFUSED for r in rows), "grouped exchange admitted")
     print(f"Native exchange checks passed, {len(bad)+2*len(uses)+1} targeted refusals, "
-          "ordinary and Strict targets returned 42, 2 remaining utility_core.hpp refusals")
+          f"ordinary and Strict targets returned 42, remaining utility_core.hpp lines {remaining}")
 
 
 if __name__ == "__main__":

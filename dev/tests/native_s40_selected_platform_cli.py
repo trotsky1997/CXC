@@ -36,7 +36,9 @@ def main():
             (evidence/"observation.json").write_text(json.dumps(result,indent=2));print(json.dumps(result))
             return 0 if status=="accepted-scoped-ordinary-native" else 2
         for label,component,expected in (("default",None,["core"]),("stdio","freestanding-stdio",["core","freestanding-errno","freestanding-stdio"]),
-            ("combined","freestanding-runtime",["core","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-cstdlib","freestanding-output","freestanding-string","freestanding-functional","freestanding-vector","freestanding-platform"])):
+            ("combined","freestanding-runtime",["core","freestanding-errno","freestanding-stdio","freestanding-headers","freestanding-cstdlib","freestanding-output","freestanding-string","freestanding-functional","freestanding-vector","freestanding-platform",
+                "freestanding-process","freestanding-memory","freestanding-stdexcept","freestanding-worker",
+                "freestanding-system-error","freestanding-fs-paths"])):
             argv=[driver,"sdk","inspect","--root",sdk,"--target","linux-x64","--json"]
             if component:argv+=["--component",component]
             q,_=run("inspect-"+label,argv,"inspect")
@@ -49,14 +51,15 @@ def main():
             else:
                 selected=report["components"]["freestanding-platform"]
                 assert selected["available"] and selected["kind"]=="native-freestanding-linux-platform-runtime"
-                assert selected["scope"]=="native-linux-platform-paths-v1"
+                assert selected["scope"]=="native-linux-platform-paths-v2"
                 header=Path(selected["includePath"])/"cx/native_platform_linux.hpp"
                 archive=Path(selected["archive"])
                 assert header.is_file() and header.is_relative_to(sdk) and archive.is_relative_to(sdk)
-                assert selected["headerFiles"]==work["platformHeaderFiles"]==1
-                assert selected["headerExtentBytes"]==header.stat().st_size and work["platformHeaderBytes"]==0
+                physical=header.with_name("native_physical_memory.hpp")
+                assert selected["headerFiles"]==work["platformHeaderFiles"]==2
+                assert selected["headerExtentBytes"]==header.stat().st_size+physical.stat().st_size and work["platformHeaderBytes"]==0
                 assert selected["archiveBytes"]==work["platformArchiveBytes"]==archive.stat().st_size
-                assert selected["archiveMembers"]==work["platformArchiveMembers"]==1
+                assert selected["archiveMembers"]==work["platformArchiveMembers"]==2
                 result["selectedPlatform"]=selected
         base=[driver,"--backend=native","--target=linux","--compile-device=cpu","-std=c++23",
               "--sysroot="+str(sdk/"sysroot"),"--sdk-component=freestanding-runtime","-ffreestanding",
@@ -84,7 +87,7 @@ def main():
             return finish("blocked",{"phase":"link","rc":q.returncode,"stderr":q.stderr.decode(errors="replace"),"newImageAbsent":True})
         proof=json.loads(facts.read_text())["proof"]
         assert proof["accepted"] and proof["validatedInputs"] and proof["validatedImage"] and proof["executableBytes"]==app.stat().st_size
-        assert proof["sdkPlatformMembersDecoded"]==proof["sdkPlatformMembersSelected"]==1
+        assert proof["sdkPlatformMembersDecoded"]==2 and proof["sdkPlatformMembersSelected"]==1
         result["link"]=proof
         (root/"linked-app").symlink_to(app)
         (root/"not-executable").write_bytes(b"task-owned non-executable\n");(root/"not-executable").chmod(0o600)

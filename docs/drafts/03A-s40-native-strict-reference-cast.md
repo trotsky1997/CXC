@@ -40,9 +40,11 @@ No public runtime API, SDK text or template substitution is added.
 ## Reproduction
 
 The command below checks the four-refusal result of the historical
-SDK2 compiler. Omit `--before-swap` to test the current compiler,
-which must leave exactly the two refusals described in the
-[exchange check](03A-s40-native-strict-exchange.md). Run from the CXC
+SDK2 compiler. Use `--before-default` instead for the two refusals
+in the [SDK3 exchange check](03A-s40-native-strict-exchange.md).
+With both options omitted the sole expected refusal is the pair
+declaration in the [default probe check](03A-s40-native-strict-default-probe.md).
+Run from the CXC
 root using a fresh directory. Omit `--runner` if Linux x86-64 executables
 can run directly.
 

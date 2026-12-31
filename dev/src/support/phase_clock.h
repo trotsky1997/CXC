@@ -10,9 +10,15 @@ namespace cxc::support {
 struct PhaseMark {unsigned long long nanoseconds;};
 // Equal samples are legitimate; do not manufacture zero on invalid/reversed
 // measurement. Difference before conversion avoids epoch precision loss.
-inline constexpr bool phase_elapsed_ms(PhaseMark begin,PhaseMark end,double& out) noexcept {
+inline constexpr bool phase_elapsed_ns(PhaseMark begin,PhaseMark end,unsigned long long& out) noexcept {
     if(end.nanoseconds<begin.nanoseconds)return false;
-    out=static_cast<double>(end.nanoseconds-begin.nanoseconds)/1000000.0;
+    out=end.nanoseconds-begin.nanoseconds;
+    return true;
+}
+inline constexpr bool phase_elapsed_ms(PhaseMark begin,PhaseMark end,double& out) noexcept {
+    unsigned long long elapsed=0;
+    if(!phase_elapsed_ns(begin,end,elapsed))return false;
+    out=static_cast<double>(elapsed)/1000000.0;
     return true;
 }
 inline PhaseMark phase_now() {
@@ -26,6 +32,11 @@ inline PhaseMark phase_now() {
     if(!cx::native::read_monotonic_ns(captured))throw std::runtime_error("monotonic phase clock read failed");
     return {captured};
 #endif
+}
+inline unsigned long long nanoseconds_since(PhaseMark begin) {
+    unsigned long long result;
+    if(!phase_elapsed_ns(begin,phase_now(),result))throw std::runtime_error("monotonic phase clock moved backwards");
+    return result;
 }
 inline double milliseconds_since(PhaseMark begin) {
     double result;

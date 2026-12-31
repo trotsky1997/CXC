@@ -114,6 +114,16 @@ int publish_staged_output(const char* staged,std::size_t staged_extent,
     return cxc_native_descriptor::checked_descriptor_result(
         kernel(264,at_cwd,reinterpret_cast<long>(staged),at_cwd,reinterpret_cast<long>(target)));
 }
+int retain_output_backup(const char* target,std::size_t target_extent,
+                         const char* staged,std::size_t staged_extent) noexcept {
+    if(!matching_stage(staged,staged_extent,target,target_extent))return invalid;
+    const int source=nofollow_regular(target,false);
+    if(source!=1)return source<0?source:invalid;
+    // linkat with no follow flag. The caller owns the private stage
+    // directory and checks the retained identity before publication.
+    return cxc_native_descriptor::checked_descriptor_result(
+        kernel(265,at_cwd,reinterpret_cast<long>(target),at_cwd,reinterpret_cast<long>(staged),0));
+}
 bool read_monotonic_ns(unsigned long long& nanoseconds) noexcept {
     return cxc_native_clock::read_linux_clock(1,nanoseconds);
 }
