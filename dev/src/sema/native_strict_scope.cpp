@@ -767,6 +767,7 @@ class Check {
            !audit_integral_guards()||!audit_inert_functions()||!audit_dormant_searches()||
            !audit_dormant_text()||!audit_dormant_new())return;
         forwards_.finish();
+        if(!expansion_finish())unknown(UINT32_MAX,"unproved decimal expansion demand");
         if(!decimal_finish())unknown(UINT32_MAX,"unaccounted decimal specialization or demand");
         if(!view_finish())unknown(UINT32_MAX,"incomplete or demanded view formation");
         if(!unit_finish())unknown(UINT32_MAX,"incomplete or demanded character-policy template family");
@@ -1404,6 +1405,7 @@ class Check {
 #include "sema/native_strict_view_writer.inc"
 #include "sema/native_strict_view_emitter.inc"
 #include "sema/native_strict_decimal_digits.inc"
+#include "sema/native_strict_decimal_expansion.inc"
 #include "sema/native_strict_dormant_search.inc"
 #include "sema/native_strict_dormant_table.inc"
 #include "sema/native_strict_dormant_text.inc"
@@ -3379,6 +3381,7 @@ class Check {
                    dormant_search(f,entity,item.lexical)||dormant_text(f,entity,item.lexical)||
                    dormant_predicate(f,entity,item.lexical)||table_lookup(f,entity,item.lexical)||
                    dormant_new(f,entity,item.lexical)||view_projection(f,entity,item.lexical)||
+                   expansion_root(f,entity,item.lexical)||
                    decimal_root(f,entity,item.lexical)||
                    writer_root(f,entity,item.lexical))break;
                 if(entity && entity->is_consteval) {register_immediate(f,entity);break;}
@@ -3450,6 +3453,7 @@ class Check {
                     !view_template(td,item.lexical)&&
                     !writer_template(td,item.lexical)&&
                     !decimal_template(td,item.lexical)&&
+                    !expansion_template(td,item.lexical)&&
                     !numeric_template(td,item.lexical)&&
                     !invocation_declaration(td,item.lexical)&&
                     !unsigned_mapping(td,item.lexical)&&
