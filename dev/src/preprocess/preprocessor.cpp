@@ -1038,6 +1038,19 @@ bool Preprocessor::has_target_attribute(const char* spelling, uint32_t length)
 		target_model::wasm_function_attribute(spelling, length) != target_model::WasmFunctionAttribute::None;
 }
 
+bool Preprocessor::resume_first_header(const std::string& path, const std::string& prefix)
+{
+    // Inputs are ordinary files. A prefix which observed the original base
+    // filename, volatile time, embedding or an unresolved input cannot move.
+    if (base_file_literal_.text || !dependency_facts_ || !dependency_facts_->cacheable() ||
+        dependency_facts_->resource_embed || !conditionals_.empty() || include_trace_ ||
+        cpp2_map_ || !files_.inclusion_count() || prefix.empty()) return false;
+    // A guarded or forced include can suppress the last shared directive.
+    // Never continue after an unshared directive instead.
+    if (source_.current_inclusion().included_at >= prefix.size()) return false;
+    return source_.resume_primary(path, prefix);
+}
+
 void Preprocessor::leaving_file(const SourceFrame& frame)
 {
 	report_spaced_splices(frame);
@@ -1054,6 +1067,11 @@ void Preprocessor::leaving_file(const SourceFrame& frame)
 		if (included_at != kNoLocation)
 			extension_group_changes_[included_at + 1] = ignored_extension_groups_;
 	}
+    if (header_observer_ && source_.depth() == 2 && files_.inclusion(frame.inclusion).parent == 0) {
+        auto* callback = header_observer_;
+        header_observer_ = nullptr;
+        callback(header_context_, *this, files_.inclusion(frame.inclusion).included_at);
+    }
 }
 
 void Preprocessor::report_spaced_splices(const SourceFrame& frame) const

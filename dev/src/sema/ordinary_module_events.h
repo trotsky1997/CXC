@@ -2,11 +2,25 @@
 #pragma once
 #include <cstdint>
 
+struct Identifier;
 namespace syntax { struct Decl; }
 namespace sema {
 struct Scope;
 struct Binding;
 struct SemanticGraph;
+enum class LookupFilter : uint8_t;
+struct LookupResult;
+
+// The observer borrows the result at the return boundary. It cannot
+// perform a second lookup or influence the definition-point cutoff.
+struct OrdinaryLookupObserver
+{
+	virtual void lookup(bool qualified, const Scope*, const Identifier*, LookupFilter,
+		uint32_t limit, const LookupResult&) = 0;
+
+protected:
+	~OrdinaryLookupObserver() = default;
+};
 
 // Owned by the ordinary module action and borrowed only while this
 // analysis is live. An introduction can reuse an existing binding, so it

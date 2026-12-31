@@ -91,6 +91,7 @@ public:
 	// for a file no directive includes).
 	void enter(SourceFile* file, std::string presumed_name, std::size_t conditional_depth, int32_t search_index = -1,
 		uint32_t included_at = kNoLocation, bool system = false);
+    bool resume_primary(const std::string& path, const std::string& prefix);
 	void mark_system_header(uint32_t location);
 	std::size_t depth() const { return frames_.size(); }
 	SourceFrame& current() { return *frames_.back(); }
@@ -168,6 +169,7 @@ public:
 	telemetry::Counter tokens_read() const { return tokens_read_; }
 
 private:
+    void start_lexer(SourceFrame* frame, SourceFile* file, bool system);
 	enum class TextState : uint8_t
 	{
 		Source,

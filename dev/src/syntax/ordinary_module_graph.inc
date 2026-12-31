@@ -156,7 +156,8 @@ bool SyntaxUnit::parse_ordinary_graph(OrdinaryModuleGraph& graph,const Preproces
             // Replay exactly one complete provider, never a concatenated
             // source buffer. The parser keeps delayed member body runs.
             auto* saved=arena_.copy_array(run.data(),run.size());
-            tokens_.push_run({saved,static_cast<uint32_t>(run.size()),ordinal});
+            module.parser_tokens={saved,static_cast<uint32_t>(run.size()),ordinal};
+            tokens_.push_run(module.parser_tokens);
             ordinal+=run.size();
             OrdinaryModuleSyntax current;
             if(!parse_ordinary_module(module.document,module.name,current))return false;

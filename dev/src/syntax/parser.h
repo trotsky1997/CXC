@@ -33,6 +33,9 @@ public:
 
 	// The translation unit, or null after a syntax error.
 	TranslationUnit* parse_translation_unit();
+    // Top-level declarations already committed when the source stack hands
+    // control back to its primary file. Valid only during this parse.
+    Slice<Decl*> complete_prefix() { return {decls_.items.data(), prefix_size_}; }
     // Internal syntax-only subset: one named module interface followed by
     // named imports and namespace declarations. Does not return a TranslationUnit.
     // Unsupported forms fail; ordinary parse_translation_unit keeps its gate.
@@ -195,6 +198,7 @@ private:
 	};
 
 	// ----------------------------------------------------- declarations
+    uint32_t prefix_size_ = 0;
 	bool parse_declaration_seq(ListFrame<Decl*>& list, bool until_brace, DeclContext context);
 	// `leading`: attributes a declaration statement began with.
 	Decl* parse_declaration(DeclContext context, Attribute* leading = nullptr);

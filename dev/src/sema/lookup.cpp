@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "lex/identifier_table.h"
+#include "sema/ordinary_module_events.h"
 #include "sema/template_records.h"
 
 namespace sema {
@@ -1235,9 +1236,13 @@ LookupResult NameLookup::unqualified(Scope* scope, const Identifier* name, Looku
 			if ((current->kind == ScopeKind::TemplateParameters && result.binding->kind == BindingKind::Enumerator) ||
 				result.binding->value_dependent)
 				++value_parameter_uses_;
+			if (__builtin_expect(ordinary_queries_ != nullptr, 0))
+				ordinary_queries_->lookup(false, scope, name, filter, limit_, result);
 			return result;
 		}
 	}
+	if (__builtin_expect(ordinary_queries_ != nullptr, 0))
+		ordinary_queries_->lookup(false, scope, name, filter, limit_, LookupResult{});
 	return LookupResult();
 }
 
@@ -1310,16 +1315,23 @@ LookupResult NameLookup::namespace_members(Scope* scope, const Identifier* name,
 LookupResult NameLookup::qualified(Scope* scope, const Identifier* name, LookupFilter filter)
 {
 	++lookups_;
+	LookupResult result;
 	switch (scope->kind)
 	{
 	case ScopeKind::Class:
 		++visit_;
-		return class_members(scope, name, filter, false);
+		result = class_members(scope, name, filter, false);
+		break;
 	case ScopeKind::Namespace:
-		return namespace_members(scope, name, filter);
+		result = namespace_members(scope, name, filter);
+		break;
 	default:
-		return own(scope, name, filter);
+		result = own(scope, name, filter);
+		break;
 	}
+	if (__builtin_expect(ordinary_queries_ != nullptr, 0))
+		ordinary_queries_->lookup(true, scope, name, filter, limit_, result);
+	return result;
 }
 
 LookupResult NameLookup::members(Scope* scope, const Identifier* name, LookupFilter filter)

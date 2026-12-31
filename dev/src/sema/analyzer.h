@@ -64,6 +64,10 @@ public:
         const std::vector<NativeModuleImportSpec>* imports=nullptr,
         std::vector<NativeModuleImportBinding>* imported_bindings=nullptr,
         std::vector<NativeModuleImportCall>* imported_calls=nullptr);
+    // A header boundary cannot finalize the unit. Later declarations
+    // can still supply definitions and points of instantiation.
+    void begin_prefix(syntax::Slice<syntax::Decl*> declarations);
+    void finish_suffix(syntax::Slice<syntax::Decl*> declarations);
     void observe_ordinary_module(struct OrdinaryModuleEvents& sink) { ordinary_module_=&sink; }
 	bool c_source() const { return c_source_; }
 	bool c_freestanding() const { return c_freestanding_; }
@@ -271,6 +275,11 @@ private:
 	friend class ConstantInterpreter;
 
 	// ------------------------------------------------ declarations
+    void begin_analysis(const syntax::TranslationUnit&,
+        const std::vector<NativeModuleImportSpec>*,
+        std::vector<NativeModuleImportBinding>*,
+        std::vector<NativeModuleImportCall>*);
+    void finish_analysis();
 	void declarations(const syntax::Slice<syntax::Decl*>& list, Scope* scope);
 	void declaration(const syntax::Decl& decl, Scope* scope);
 	void asm_declaration(const syntax::AsmDecl& decl, Scope* scope);

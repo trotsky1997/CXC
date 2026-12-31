@@ -43,6 +43,11 @@ public:
     bool parse_module_provider(ModuleIntentDocument&, const std::string&, bool allow_imports=false);
     bool parse_module_importer(ModuleIntentDocument&);
 
+    Slice<Decl*> complete_prefix() { return parser_.complete_prefix(); }
+    void observe_first_header(Preprocessor::HeaderObserver observer, void* context)
+    {
+        preprocessor_.observe_first_header(observer, context);
+    }
 	const TranslationUnit& tree() const { return *tree_; }
 	const std::string& error() const { return error_; }
     void observe_diagnostics(void* context,Preprocessor::DiagnosticObserver observer)

@@ -45,6 +45,25 @@ void SourceStack::enter(SourceFile* file, std::string presumed_name, std::size_t
 	frame->base = inclusion.base;
 	if (system)
 		inclusion.system_from = inclusion.base;
+	start_lexer(frame.get(), file, system);
+	if (!file->buffer().physical_bytes().empty())
+	{
+		if (frame->lexer->execution_device_used() == cxc::gpu_compile::Device::gpu)
+			++lexical_usage_.gpu_files;
+		else
+			++lexical_usage_.cpu_files;
+	}
+	frame->conditional_depth = conditional_depth;
+	frame->search_index = search_index;
+	frame->at_line_start = true;
+	frame->guard_state = GuardState::Start;
+	frame->guard = nullptr;
+	frame->guard_depth = 0;
+	frames_.push_back(std::move(frame));
+}
+
+void SourceStack::start_lexer(SourceFrame* frame, SourceFile* file, bool system)
+{
 	PPLexerOptions options;
 	options.compile_device = compile_device_;
 	options.c_source = identifiers_.language() == SourceLanguage::C;
@@ -68,20 +87,26 @@ void SourceStack::enter(SourceFile* file, std::string presumed_name, std::size_t
 	if (options.c_source && report_splices_)
 		options.spaced_splice_offsets = &frame->spaced_splices;
 	frame->lexer.reset(new PPLexer(file->buffer(), options));
-	if (!file->buffer().physical_bytes().empty())
-	{
-		if (frame->lexer->execution_device_used() == cxc::gpu_compile::Device::gpu)
-			++lexical_usage_.gpu_files;
-		else
-			++lexical_usage_.cpu_files;
-	}
-	frame->conditional_depth = conditional_depth;
-	frame->search_index = search_index;
-	frame->at_line_start = true;
-	frame->guard_state = GuardState::Start;
-	frame->guard = nullptr;
-	frame->guard_depth = 0;
-	frames_.push_back(std::move(frame));
+}
+
+// All leading literal includes have run. Position the new primary's
+// own lexer immediately after the last shared directive. Everything
+// following it, including any additional directives, stays on the normal
+// preprocessor path. In particular this does not synthesize an EOF token.
+bool SourceStack::resume_primary(const std::string& path, const std::string& prefix)
+{
+    if (depth() != 2 || line_mode_ || frames_.front()->inclusion != 0 ||
+        !files_.replace_primary(path, prefix)) return false;
+    auto* frame = frames_.front().get();
+    if (frame->file == files_.inclusion(0).file) return true;
+    frame->file = files_.inclusion(0).file;
+    start_lexer(frame, frame->file, false);
+    for (;;)
+    {
+        const auto& token = frame->lexer->next();
+        if (token.kind == PPTokenKind::EndOfFile || token.end > prefix.size()) return false;
+        if (token.end == prefix.size()) return token.kind == PPTokenKind::NewLine;
+    }
 }
 
 void SourceStack::mark_system_header(uint32_t location)

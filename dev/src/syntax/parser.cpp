@@ -243,6 +243,8 @@ bool Parser::parse_declaration_seq(ListFrame<Decl*>& list, bool until_brace, Dec
 {
 	for (;;)
 	{
+        if (!until_brace && !tentative_depth_)
+            prefix_size_ = list.size();
 		// Outside speculation no earlier position is revisited.
 		if (tentative_depth_ == 0)
 		{

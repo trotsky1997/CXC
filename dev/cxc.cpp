@@ -327,7 +327,7 @@ void parse(Request& request, const Strings& args, bool canonical_interpret)
 				++request.primary_emits;
 			request.primary_stage_flag |= arg == "-c" || arg == "-S" || arg == "-E" || arg == "-fsyntax-only" ||
 				arg == "-M" || arg == "-MM" || arg == "-fmodule-only" || arg == "-r" || arg == "-emit-lowir";
-			request.native |= arg=="--module-ordinary" || begins(arg,"--cpp2-facts=") || arg=="--strict-program" || begins(arg,"--strict-module-program=") || begins(arg,"--ownership-facts=") || begins(arg, "--impact-facts=") || begins(arg, "--typed-facts=") || begins(arg,"--native-include-trace=") || begins(arg,"--native-analysis-facts=") || begins(arg,"--dependency-facts=") || begins(arg,"--sdk-component=") || begins(arg, "--diagnostic-facts=") || begins(arg, "--module-import=") || begins(arg, "--module-import-facts=") || begins(arg, "--module-provider=") || begins(arg,"--module-batch=") || begins(arg,"--module-batch-facts=") || begins(arg, "--module-bmi=") || begins(arg, "--module-facts=") || begins(arg, "--emit-") || arg == "-emit-lowir" || arg == "-fno-lowir-passes" ||
+			request.native |= arg=="--module-ordinary" || begins(arg,"--module-recheck-private=") || begins(arg,"--module-recheck-facts=") || begins(arg,"--module-query-facts=") || begins(arg,"--cpp2-facts=") || arg=="--strict-program" || begins(arg,"--strict-module-program=") || begins(arg,"--ownership-facts=") || begins(arg, "--impact-facts=") || begins(arg, "--typed-facts=") || begins(arg,"--native-include-trace=") || begins(arg,"--native-header-batch=") || arg=="--native-analysis-completion" || begins(arg,"--native-analysis-facts=") || begins(arg,"--dependency-facts=") || begins(arg,"--sdk-component=") || begins(arg, "--diagnostic-facts=") || begins(arg, "--module-import=") || begins(arg, "--module-import-facts=") || begins(arg, "--module-provider=") || begins(arg,"--module-batch=") || begins(arg,"--module-batch-facts=") || begins(arg, "--module-bmi=") || begins(arg, "--module-facts=") || begins(arg, "--emit-") || arg == "-emit-lowir" || arg == "-fno-lowir-passes" ||
 				arg == "--stats-header" || arg == "--stats-functions" || begins(arg, "--target=wasm");
 			if (begins(arg, "-fcontract") || begins(arg, "-fno-contract") ||
 				begins(arg, "-fpattern-matching") || begins(arg, "-fno-pattern-matching") ||
@@ -1198,9 +1198,14 @@ const char kUsage[] = "Usage: cxc [options] input... [-o output]\n"
 					  "  --compile-facts FILE            native LowIR analysis sidecar (legacy --emit-compile-facts=FILE)\n"
 					  "  --emit-program-facts=FILE       ordinary selected two-source full-LTO preopt Program sidecar\n"
 					  "  --link-facts FILE               native ELF linker facts sidecar (legacy --emit-link-facts=FILE)\n"
+                      "  --native-header-batch=DIR       process independent CPU actions sharing common includes\n"
+                      "  --native-analysis-facts=FILE    record ordinary analysis observations with -fsyntax-only\n"
+                      "  --native-analysis-completion    attest completion for identical C++29 inputs only\n"
                       "  --module-ordinary               source-backed Linux x86-64 C++20+ module action (-c)\n"
                       "  --module-provider=NAME --module-bmi=FILE --module-facts=FILE  publish a primary interface\n"
                       "  --module-import=NAME=FILE       select a direct BMI (repeat for each named import)\n"
+                      "  --module-query-facts=FILE       observe ordinary semantic queries (no reuse)\n"
+                      "  --module-recheck-private=ID --module-recheck-facts=FILE  two rounds, read 2 and LF on stdin\n"
                       "  --module-import-facts=FILE      ordinary consumer receipt (without --module-provider)\n"
                       "  --native-shared-library=FILE    explicit Linux x86-64 C ABI function provider (repeatable)\n"
                       "  --native-library-path=DIR       absolute Linux loader path for those providers\n"

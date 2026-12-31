@@ -103,6 +103,33 @@ SourceFile* SourceFiles::add_pinned_file(const std::string& path,const std::stri
     return file;
 }
 
+bool SourceFiles::replace_primary(const std::string& path, const std::string& prefix)
+{
+    auto& root = inclusions_.front();
+    SourceFile* first = root.file;
+    if (!first->has_identity() || !dependency_facts_ || root.base ||
+        root.file_literal || !root.earlier.empty() || root.line_delta ||
+        first->buffer().physical_bytes().compare(0, prefix.size(), prefix) != 0)
+        return false;
+    if (first->path() == path) return true;
+    if (cached_path(path) || path.substr(0, path.rfind('/')) !=
+            first->path().substr(0, first->path().rfind('/'))) return false;
+    const auto count = files_.size();
+    auto* other = open(path);
+    if (!other || files_.size() != count + 1 || other->buffer().size() > first->buffer().size() ||
+        other->buffer().physical_bytes().compare(0, prefix.size(), prefix) != 0 ||
+        !dependency_facts_->replace_primary_input(first->path(), path))
+        return false;
+    // A smaller source leaves a gap before inclusion 1. All subsequent
+    // locations keep their bases. No token points into this gap.
+    by_identity_.erase(first->identity());
+    by_path_.erase(first->path());
+    bytes_read_ -= first->buffer().size();
+    root.file = other;
+    root.presumed_name = path;
+    return true;
+}
+
 SourceFile* SourceFiles::open_primary(const std::string& path)
 {
 	if (SourceFile* regular = open(path))

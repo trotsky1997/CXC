@@ -122,6 +122,9 @@ public:
 	// not to change while it is preprocessed.
 	SourceFile* open(const std::string& path);
 	SourceFile* open_primary(const std::string& path);
+    // Only in an isolated continuation of the first header in a batch.
+    bool replace_primary(const std::string& path, const std::string& prefix);
+
     SourceFile* add_pinned_file(const std::string& path,const std::string& text,FileIdentity identity);
 
 	// A file that is not on disk, such as the predefined macro definitions.

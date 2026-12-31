@@ -225,6 +225,14 @@ public:
 	Preprocessor(const PreprocessorOptions& options,const std::string& path,std::istream* input=nullptr,
         NativeTuDependencyFacts* dependency_facts=nullptr,const driver::NativeCpp2SourceMap* cpp2_map=nullptr);
 	~Preprocessor();
+    // One-shot observer, used only by the native shared-header batch.
+    using HeaderObserver = void (*)(void*, Preprocessor&, uint32_t);
+    void observe_first_header(HeaderObserver callback, void* context) {
+        header_observer_ = callback;
+        header_context_ = context;
+    }
+    bool resume_first_header(const std::string& path, const std::string& prefix);
+
 
 	const PPToken& next() override;
 
@@ -457,6 +465,8 @@ private:
     void* diagnostic_context_=nullptr;
     DiagnosticObserver diagnostic_observer_=nullptr;
 
+    HeaderObserver header_observer_ = nullptr;
+    void* header_context_ = nullptr;
 	SourceStack source_;
 	MacroExpansionState macro_state_;
 	MacroExpander expander_;

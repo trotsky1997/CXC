@@ -644,10 +644,10 @@ bool consume_toolchain_option(const vector<string>& args, size_t& i)
 	if (starts_with(args[i], "--compile-device=") || starts_with(args[i], "--emit-link-facts=") ||
         starts_with(args[i],"--native-shared-library=") || starts_with(args[i],"--native-library-path=") ||
 		args[i]=="--strict-program" || starts_with(args[i],"--strict-module-program=") || starts_with(args[i],"--ownership-facts=") || starts_with(args[i], "--emit-compile-facts=") || starts_with(args[i], "--emit-program-facts=") || starts_with(args[i], "--module-provider=") ||
-        args[i]=="--module-ordinary" || starts_with(args[i], "--module-bmi=") || starts_with(args[i], "--module-facts=") ||
+        args[i]=="--module-ordinary" || starts_with(args[i],"--module-recheck-private=") || starts_with(args[i],"--module-recheck-facts=") || starts_with(args[i], "--module-query-facts=") || starts_with(args[i], "--module-bmi=") || starts_with(args[i], "--module-facts=") ||
         starts_with(args[i],"--module-batch=") || starts_with(args[i],"--module-batch-facts=") ||
         starts_with(args[i], "--module-import=") || starts_with(args[i], "--module-import-facts=") ||
-        starts_with(args[i], "--impact-facts=") || starts_with(args[i], "--typed-facts=") || starts_with(args[i], "--diagnostic-facts=") || starts_with(args[i],"--native-include-trace=") || starts_with(args[i],"--native-analysis-facts=") || starts_with(args[i],"--dependency-facts=") || starts_with(args[i],"--cpp2-facts=") || starts_with(args[i],"--sdk-component="))
+        starts_with(args[i], "--impact-facts=") || starts_with(args[i], "--typed-facts=") || starts_with(args[i], "--diagnostic-facts=") || starts_with(args[i],"--native-include-trace=") || starts_with(args[i],"--native-header-batch=") || args[i]=="--native-analysis-completion" || starts_with(args[i],"--native-analysis-facts=") || starts_with(args[i],"--dependency-facts=") || starts_with(args[i],"--cpp2-facts=") || starts_with(args[i],"--sdk-component="))
 		return true;
 	if (args[i] == "-trigraphs" || args[i] == "--trigraphs")
 		return true;

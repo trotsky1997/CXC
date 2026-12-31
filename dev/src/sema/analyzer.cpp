@@ -118,6 +118,30 @@ void Analyzer::analyze(const syntax::TranslationUnit& unit,
     std::vector<NativeModuleImportBinding>* imported_bindings,
     std::vector<NativeModuleImportCall>* imported_calls)
 {
+    begin_analysis(unit, imports, imported_bindings, imported_calls);
+    finish_analysis();
+}
+
+void Analyzer::begin_prefix(syntax::Slice<syntax::Decl*> list)
+{
+    syntax::TranslationUnit unit{};
+    unit.declarations = list;
+    begin_analysis(unit, nullptr, nullptr, nullptr);
+}
+
+void Analyzer::finish_suffix(syntax::Slice<syntax::Decl*> list)
+{
+    char marker;
+    stack_base_ = reinterpret_cast<uintptr_t>(&marker);
+    declarations(list, graph_.global);
+    finish_analysis();
+}
+
+void Analyzer::begin_analysis(const syntax::TranslationUnit& unit,
+    const std::vector<NativeModuleImportSpec>* imports,
+    std::vector<NativeModuleImportBinding>* imported_bindings,
+    std::vector<NativeModuleImportCall>* imported_calls)
+{
 	char marker;
 	stack_base_ = reinterpret_cast<uintptr_t>(&marker);
 	NamespaceEntity* global = new_entity<NamespaceEntity>(EntityKind::Namespace, nullptr, nullptr, nullptr);
@@ -188,6 +212,12 @@ void Analyzer::analyze(const syntax::TranslationUnit& unit,
         }
         ordinary_module_->boundary(index,graph_);
     } else declarations(unit.declarations, scope);
+}
+
+void Analyzer::finish_analysis()
+{
+    char marker;
+    stack_base_ = reinterpret_cast<uintptr_t>(&marker);
 	if (c_source_)
 	{
 		finish_c_tentative_definitions();
