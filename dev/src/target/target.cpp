@@ -1,67 +1,106 @@
 #include "target/target.h"
-#include <initializer_list>
 
 namespace target {
 
+// Only a literal or a spelling from the target model supplies the key.
+// Read the input as counted bytes. A NUL in a vendor is part of its name.
+static bool matches(const char* bytes, std::size_t size, std::size_t start,
+                    const char* key, bool exact) noexcept
+{
+	if (start > size)
+		return false;
+	std::size_t i = 0;
+	while (key[i] != '\0')
+	{
+		if (i == size - start || bytes[start + i] != key[i])
+			return false;
+		++i;
+	}
+	return !exact || i == size - start;
+}
+
 bool parse(const std::string& text, Target& result)
 {
-	// The initial Apple Silicon profile has a macOS 11 deployment floor.
-	for (const char* arch : { "arm64-apple-", "aarch64-apple-" })
-		for (const char* os : { "macos", "macos11", "macos11.0", "macos11.0.0", "darwin", "darwin20" })
-			if (text == std::string(arch) + os)
-			{
-				result = Target::AArch64MacOS;
-				return true;
-			}
-	if (text == spelling(Target::AArch64Linux) || text == "aarch64-unknown-linux-gnu")
+	const char* bytes = text.data();
+	const std::size_t size = text.size();
+
+	// Apple Silicon accepts a finite set of complete deployment targets.
+	std::size_t prefix = 0;
+	if (matches(bytes, size, 0, "arm64-apple-", false))
+		prefix = sizeof("arm64-apple-") - 1;
+	else if (matches(bytes, size, 0, "aarch64-apple-", false))
+		prefix = sizeof("aarch64-apple-") - 1;
+	if (prefix != 0)
+	{
+		if (!matches(bytes, size, prefix, "macos", true) && !matches(bytes, size, prefix, "macos11", true) &&
+			!matches(bytes, size, prefix, "macos11.0", true) && !matches(bytes, size, prefix, "macos11.0.0", true) &&
+			!matches(bytes, size, prefix, "darwin", true) && !matches(bytes, size, prefix, "darwin20", true))
+			return false;
+		result = Target::AArch64MacOS;
+		return true;
+	}
+	if (matches(bytes, size, 0, spelling(Target::AArch64Linux), true) ||
+		matches(bytes, size, 0, "aarch64-unknown-linux-gnu", true))
 	{
 		result = Target::AArch64Linux;
 		return true;
 	}
-	if (text == spelling(Target::I386Linux) || text == "i686-linux-gnu" || text == "i386-unknown-linux-gnu")
+	if (matches(bytes, size, 0, spelling(Target::I386Linux), true) ||
+		matches(bytes, size, 0, "i686-linux-gnu", true) || matches(bytes, size, 0, "i386-unknown-linux-gnu", true))
 	{
 		result = Target::I386Linux;
 		return true;
 	}
-	if (text == spelling(Target::Wasm32))
+	if (matches(bytes, size, 0, spelling(Target::Wasm32), true))
 	{
 		result = Target::Wasm32;
 		return true;
 	}
-	if (text == spelling(Target::Wasm64))
+	if (matches(bytes, size, 0, spelling(Target::Wasm64), true))
 	{
 		result = Target::Wasm64;
 		return true;
 	}
-	if (text == spelling(Target::Wasi))
+	if (matches(bytes, size, 0, spelling(Target::Wasi), true))
 	{
 		result = Target::Wasi;
 		return true;
 	}
-	if (text == spelling(Target::Emscripten))
+	if (matches(bytes, size, 0, spelling(Target::Emscripten), true))
 	{
 		result = Target::Emscripten;
 		return true;
 	}
-	const std::string darwin = "x86_64-apple-darwin";
-	const std::string macos = "x86_64-apple-macos";
-	if (text == "macos" || text == "darwin" || text == "osx" || text.compare(0, darwin.size(), darwin) == 0 ||
-		text.compare(0, macos.size(), macos) == 0)
+	if (matches(bytes, size, 0, "macos", true) || matches(bytes, size, 0, "darwin", true) ||
+		matches(bytes, size, 0, "osx", true) || matches(bytes, size, 0, "x86_64-apple-darwin", false) ||
+		matches(bytes, size, 0, "x86_64-apple-macos", false))
 	{
 		result = Target::MacOS;
 		return true;
 	}
-	if (text == "linux")
+	if (!matches(bytes, size, 0, "linux", true))
 	{
-		result = Target::Linux;
-		return true;
+		if (!matches(bytes, size, 0, "x86_64-", false))
+			return false;
+		// The first "linux" must begin the kernel component. Stop early
+		// if that text occurs inside the one permitted vendor component.
+		const std::size_t start = sizeof("x86_64-") - 1;
+		std::size_t at = start;
+		while (at < size && bytes[at] != '-')
+		{
+			if (matches(bytes, size, at, "linux", false))
+			{
+				if (at != start)
+					return false;
+				break;
+			}
+			++at;
+		}
+		if (at < size && bytes[at] == '-')
+			++at;
+		if (!matches(bytes, size, at, "linux", true) && !matches(bytes, size, at, "linux-", false))
+			return false;
 	}
-	if (text.compare(0, 7, "x86_64-") != 0)
-		return false;
-	const size_t at = text.find("linux", 7);
-	const bool vendor = at == 7 || (at != std::string::npos && text[at - 1] == '-' && text.find('-', 7) == at - 1);
-	if (!vendor || (at + 5 != text.size() && text[at + 5] != '-'))
-		return false;
 	result = Target::Linux;
 	return true;
 }
