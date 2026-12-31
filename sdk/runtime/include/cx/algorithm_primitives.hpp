@@ -18,6 +18,11 @@ constexpr const T& min(const T& a,const T& b) {
     return b < a ? b : a;
 }
 
+template<class T>
+constexpr const T& max(const T& a,const T& b) {
+    return a < b ? b : a;
+}
+
 template<class Input, class Value>
 constexpr Input find(Input first, Input last, const Value& value) {
     for (; first != last; ++first)
@@ -181,9 +186,8 @@ constexpr void reverse(Bidirectional first, Bidirectional last) {
 }
 
 // Precondition: a reachable range partitioned by comp(element,value),
-// with extent representable in extent_type. No default comparator or
-// iterator taxonomy is invented; the current actual vendor call has
-// an explicit heterogeneous comparator. The result is the first false.
+// with extent representable in extent_type. The result is the first
+// false. Only the element-to-value comparison direction is required.
 template<class Forward, class Value, class Compare>
 constexpr Forward lower_bound(Forward first, Forward last, const Value& value, Compare comp) {
     extent_type count = cx::rt::algorithm::forward_distance(first, last);
@@ -208,6 +212,103 @@ struct less_values {
         return left < right;
     }
 };
+
+template<class Forward, class Value>
+constexpr Forward lower_bound(Forward first, Forward last, const Value& value) {
+    return cx::rt::algorithm::lower_bound(first, last, value, less_values{});
+}
+
+// Random-access ranges with live, movable lvalues and a strict weak order.
+// A child exists only in the first half, so doubling the parent and
+// adding one cannot wrap. The heap is stored entirely in the input.
+template<class Random, class Compare>
+constexpr void sift_down(Random first, extent_type root, extent_type count, Compare& comp) {
+    while (root < count / 2) {
+        extent_type child = root * 2 + 1;
+        if (child + 1 < count && comp(first[child], first[child + 1])) ++child;
+        if (!comp(first[root], first[child])) break;
+        cx::rt::algorithm::swap_elements(first[root], first[child]);
+        root = child;
+    }
+}
+
+template<class Random, class Compare>
+constexpr void push_heap(Random first, Random last, Compare comp) {
+    if (first == last) return;
+    extent_type child = static_cast<extent_type>(last - first) - 1;
+    while (child != 0) {
+        const extent_type parent = (child - 1) / 2;
+        if (!comp(first[parent], first[child])) break;
+        cx::rt::algorithm::swap_elements(first[parent], first[child]);
+        child = parent;
+    }
+}
+
+template<class Random>
+constexpr void push_heap(Random first, Random last) {
+    cx::rt::algorithm::push_heap(first, last, less_values{});
+}
+
+template<class Random, class Compare>
+constexpr void pop_heap(Random first, Random last, Compare comp) {
+    if (first == last) return;
+    const extent_type tail = static_cast<extent_type>(last - first) - 1;
+    if (!tail) return;
+    cx::rt::algorithm::swap_elements(first[0], first[tail]);
+    cx::rt::algorithm::sift_down(first, 0, tail, comp);
+}
+
+template<class Random>
+constexpr void pop_heap(Random first, Random last) {
+    cx::rt::algorithm::pop_heap(first, last, less_values{});
+}
+
+// Bottom-up heap construction and extraction give O(n log n) worst-case
+// comparisons without recursion or auxiliary element storage.
+template<class Random, class Compare>
+constexpr void sort(Random first, Random last, Compare comp) {
+    if (first == last) return;
+    extent_type count = static_cast<extent_type>(last - first);
+    for (extent_type parent = count / 2; parent != 0; --parent)
+        cx::rt::algorithm::sift_down(first, parent - 1, count, comp);
+    while (count > 1) {
+        --count;
+        cx::rt::algorithm::swap_elements(first[0], first[count]);
+        cx::rt::algorithm::sift_down(first, 0, count, comp);
+    }
+}
+
+template<class Random>
+constexpr void sort(Random first, Random last) {
+    cx::rt::algorithm::sort(first, last, less_values{});
+}
+
+// Only adjacent equivalent elements are removed. Never self-move the
+// original prefix. The caller owns and destroys the remaining tail.
+template<class Forward, class Equal>
+constexpr Forward unique(Forward first, Forward last, Equal equal) {
+    if (first == last) return first;
+    Forward next = first;
+    while (++next != last) {
+        if (!equal(*first, *next)) {
+            ++first;
+            if (first != next) *first = cx::rt::move(*next);
+        }
+    }
+    return ++first;
+}
+
+struct equal_values {
+    template<class Left, class Right>
+    constexpr bool operator()(const Left& left, const Right& right) const {
+        return left == right;
+    }
+};
+
+template<class Forward>
+constexpr Forward unique(Forward first, Forward last) {
+    return cx::rt::algorithm::unique(first, last, equal_values{});
+}
 
 // Valid reachable range partitioned by !comp(value,element), with
 // representable extent. First element strictly beyond the value in that
@@ -267,6 +368,48 @@ constexpr Forward remove(Forward first, Forward last, const Value& value) {
         }
     }
     return first;
+}
+
+// Merge adjacent sorted runs without scratch allocation. Split the longer
+// run, then rotate the middle blocks while keeping each block in order.
+// A left pivot precedes equal right elements (lower_bound); a right pivot
+// follows equal left elements (upper_bound). This preserves stable order.
+template<class Bidirectional, class Compare>
+constexpr void inplace_merge(Bidirectional first, Bidirectional middle, Bidirectional last, Compare comp) {
+    if (first == middle || middle == last) return;
+    Bidirectional before = middle;
+    --before;
+    if (!comp(*middle, *before)) return;
+
+    const extent_type left = cx::rt::algorithm::forward_distance(first, middle);
+    const extent_type right = cx::rt::algorithm::forward_distance(middle, last);
+    if (left == 1 && right == 1) {
+        cx::rt::algorithm::swap_elements(*first, *middle);
+        return;
+    }
+    Bidirectional a = first;
+    Bidirectional b = middle;
+    if (left > right) {
+        cx::rt::algorithm::advance_forward(a, left / 2);
+        b = cx::rt::algorithm::lower_bound(middle, last, *a, comp);
+    } else {
+        cx::rt::algorithm::advance_forward(b, right / 2);
+        a = cx::rt::algorithm::upper_bound(first, middle, *b, comp);
+    }
+    Bidirectional split = a;
+    cx::rt::algorithm::advance_forward(split, cx::rt::algorithm::forward_distance(middle, b));
+    if (a != middle && middle != b) {
+        cx::rt::algorithm::reverse(a, middle);
+        cx::rt::algorithm::reverse(middle, b);
+        cx::rt::algorithm::reverse(a, b);
+    }
+    cx::rt::algorithm::inplace_merge(first, a, split, comp);
+    cx::rt::algorithm::inplace_merge(split, b, last, comp);
+}
+
+template<class Bidirectional>
+constexpr void inplace_merge(Bidirectional first, Bidirectional middle, Bidirectional last) {
+    cx::rt::algorithm::inplace_merge(first, middle, last, less_values{});
 }
 
 } // namespace cx::rt::algorithm

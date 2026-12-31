@@ -3,12 +3,11 @@
 #include "driver/native_module_batch_registry.h"
 #include "driver/native_module_import.h"
 #include "support/path_identity.h"
+#include "support/file_bytes.h"
 #include <filesystem>
-#include <deque>
-#include <fstream>
 #include <map>
 #include <set>
-#include <string_view>
+#include <string>
 namespace driver {
 struct NativeStrictModuleUnit {
     bool provider=false,support=false;
@@ -31,12 +30,12 @@ struct NativeStrictModuleProgram {
         return nullptr;
     }
 };
-inline std::vector<std::string> strict_module_fields(std::string_view text,char sep) {
+inline std::vector<std::string> strict_module_fields(const std::string& text,char sep) {
     std::vector<std::string> result;
     for(size_t at=0;;) {
         auto end=text.find(sep,at);
-        result.emplace_back(text.substr(at,end==std::string_view::npos?end:end-at));
-        if(end==std::string_view::npos)return result;
+        result.push_back(text.substr(at,end==std::string::npos?end:end-at));
+        if(end==std::string::npos)return result;
         at=end+1;
     }
 }
@@ -46,7 +45,12 @@ inline bool read_strict_module_program(const std::string& manifest,
     auto fail=[&](std::string reason){error=std::move(reason);return false;};
     if(!result.units.empty()||outputs.size()!=3)return fail("invalid Strict module program request state");
     std::set<std::string> paths;
-    std::set<path_identity::Key> identities;
+    struct IdentityLess {
+        bool operator()(const path_identity::Key& a,const path_identity::Key& b) const {
+            return a.first<b.first||(a.first==b.first&&a.second<b.second);
+        }
+    };
+    std::set<path_identity::Key,IdentityLess> identities;
     auto safe_path=[&](const std::string& name,bool input) {
         if(name.empty()||name.size()>4096)return false;
         for(unsigned char ch:name)if(ch<32||ch>=127)return false; // exact portable ASCII profile
@@ -66,11 +70,12 @@ inline bool read_strict_module_program(const std::string& manifest,
     };
     if(!safe_path(manifest,true))return fail("Strict module program manifest must be a regular absolute file");
     for(const auto& out:outputs)if(!safe_path(out,false))return fail("Strict module program outputs must be distinct regular absolute files");
-    std::ifstream stream(manifest,std::ios::binary);
+    cxc::support::file_bytes::Owner stream(manifest.c_str(),"rb");
+    if(!stream)return fail("Strict module program manifest byte budget exceeded or unreadable");
     std::string text(256*1024+1,'\0');
-    stream.read(text.data(),static_cast<std::streamsize>(text.size()));
-    auto bytes=static_cast<size_t>(stream.gcount());
-    if(stream.bad()||!stream.eof()||bytes>256*1024)return fail("Strict module program manifest byte budget exceeded or unreadable");
+    const auto bytes=std::fread(text.data(),1,text.size(),stream.get());
+    if(bytes==text.size()||std::ferror(stream.get())||!std::feof(stream.get())||!stream.close())
+        return fail("Strict module program manifest byte budget exceeded or unreadable");
     text.resize(bytes);
     auto lines=strict_module_fields(text,'\n');
     if(!lines.empty()&&lines.back().empty())lines.pop_back();
@@ -147,11 +152,13 @@ inline bool read_strict_module_program(const std::string& manifest,
         for(const auto& name:providers[i].imports) {
             ++needs[i];dependents.at(indices.at(name)).push_back(i);
         }
-    std::deque<size_t> ready;std::vector<size_t> order;
-    for(size_t i=0;i<needs.size();++i)if(!needs[i])ready.push_back(i);
-    while(!ready.empty()) {
-        const auto i=ready.front();ready.pop_front();order.push_back(i);
-        for(const auto next:dependents[i])if(--needs[next]==0)ready.push_back(next);
+    // Each provider becomes ready once. Its FIFO position is its final index.
+    std::vector<size_t> order;
+    order.reserve(providers.size());
+    for(size_t i=0;i<needs.size();++i)if(!needs[i])order.push_back(i);
+    for(size_t cursor=0;cursor<order.size();++cursor) {
+        const auto i=order[cursor];
+        for(const auto next:dependents[i])if(--needs[next]==0)order.push_back(next);
     }
     if(order.size()!=providers.size())return fail("cycle in selected Strict module provider graph");
     result.manifest_bytes=bytes;result.providers=providers.size();result.sources_by_module=std::move(modules);

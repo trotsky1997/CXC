@@ -479,7 +479,7 @@ void ProgramLowering::order_completed_definitions()
 		// The stream's appends, one per completion.
 		std::vector<lowir::SymbolId> order = completed_;
 		order_special_member_families(order);
-		if (order != completed_)
+		if (order.size() != completed_.size() || !std::equal(order.begin(), order.end(), completed_.begin()))
 		{
 			std::vector<uint32_t> append_index(program_.symbols.size(), 0);
 			for (uint32_t i = static_cast<uint32_t>(completed_.size()); i-- > 0;)
@@ -1030,7 +1030,7 @@ lowir::SymbolId ProgramLowering::inline_copy(const sema::FunctionEntity* functio
 	pending.metadata = function_metadata(function, symbol);
 	pending.metadata.binding = ir_model::SBM_INTERNAL;
 	set_pending(symbol, pending);
-	pending_copies_.push_back(std::make_pair(function, symbol));
+	pending_copies_.push_back({ function, symbol });
 	return symbol;
 }
 

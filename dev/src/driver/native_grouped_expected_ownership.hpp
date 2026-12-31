@@ -3,7 +3,6 @@
 #include "support/json_string.h"
 #include <array>
 #include <cstdint>
-#include <ostream>
 #include <string>
 #include <vector>
 namespace lowir { struct Program; }
@@ -63,10 +62,11 @@ public:
         const lowir::Program&,const native::object::ObjectFile&,const native::ObjectStats&,
         const cxc::gpu_compile::NativeProgramPhysicalAbiObservation&,
         const NativeProgramPhysicalScopeIdentity&,const std::vector<uint8_t>&);
-    bool write(std::ostream& out,const std::array<std::string,2>& sources,unsigned edition,
+    bool write(support::JsonSink& sink,const std::array<std::string,2>& sources,unsigned edition,
                const std::string& object,uint64_t bytes)const {
-        if(!observed()||sources!=sources_||edition!=edition_||object.empty()||object=="-"||
+        if(!observed()||sources[0]!=sources_[0]||sources[1]!=sources_[1]||edition!=edition_||object.empty()||object=="-"||
            bytes!=bytes_||!bytes)return false;
+        support::JsonWriter out(sink);
         const auto quote=[&](const std::string& value){support::write_json_string(out,value);};
         out<<"{\"schema\":\"cxc.native-grouped-expected-ownership.v1\",\"scope\":\""<<scope
            <<"\",\"accepted\":true,\"target\":\"linux-x64\",\"cxxEdition\":"<<edition_

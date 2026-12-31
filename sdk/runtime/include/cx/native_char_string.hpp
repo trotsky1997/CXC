@@ -197,6 +197,26 @@ public:
         return *this;
     }
 
+    // Reuse the checked, overlap-safe owner splice. An empty replacement
+    // always fits the current capacity, even for a moved-from owner.
+    basic_string& erase(size_type position=0,size_type count=npos) {
+        return replace(position,count,basic_string{});
+    }
+    basic_string& insert(size_type position,const basic_string& text) {
+        return replace(position,0,text);
+    }
+    basic_string& insert(size_type position,const char* text,size_type count) {
+        require(position<=size() && count<=max_size()-size() && (text || !count));
+        // A borrowed subrange can straddle the insertion point. Take its
+        // value before shifting any bytes, including when capacity suffices.
+        basic_string saved;
+        if(!saved.storage_.try_assign(text,count))throw bad_alloc();
+        return insert(position,saved);
+    }
+    basic_string& insert(size_type position,const char* text) {
+        return insert(position,text,checked_length(text));
+    }
+
     basic_string substr(size_type position=0,size_type count=npos) const {
         const size_type n = slice(position,count);
         return basic_string(data()+position,n);

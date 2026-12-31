@@ -511,6 +511,7 @@ sources = [
     "dev/src/driver/wasm_environment.cpp",
     "dev/src/driver/native_assembly.cpp",
     "dev/src/driver/make_dependencies.cpp",
+    "dev/src/driver/source_options.cpp",
     "dev/src/driver/toolchain.cpp",
     "dev/src/lowir/text_lexer.cpp",
     "dev/src/lowir/text_parser.cpp",

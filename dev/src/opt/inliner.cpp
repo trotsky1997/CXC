@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <utility>
 #include "opt/inliner.h"
 #include "opt/interprocedural.h"
 #include "opt/scalar_fold.h"
@@ -1599,10 +1601,10 @@ InstId clone_call(Program& program, SymbolId caller, SymbolId source, FunctionBo
 			if (call.result != kNoId)
 			{
 				cb.instructions[id].result = append_temp(cb, cb.temps[call.result].type, id);
-				returns.push_back(std::make_pair(nb, Value::temp(cb.instructions[id].result)));
+				returns.push_back(std::pair<BlockId, Value>(nb, Value::temp(cb.instructions[id].result)));
 			}
 			else
-				returns.push_back(std::make_pair(nb, Value::none()));
+				returns.push_back(std::pair<BlockId, Value>(nb, Value::none()));
 			insert_after(cb, nb, kNoId, id);
 			Instruction leave = make_instruction(Opcode::Jump, Type::scalar(TypeKind::Void));
 			leave.ops[0] = Value::block(cont);
@@ -1656,7 +1658,7 @@ InstId clone_call(Program& program, SymbolId caller, SymbolId source, FunctionBo
 			}
 			if (inst.op == Opcode::Return)
 			{
-				returns.push_back(std::make_pair(nb, inst.ops[0]));
+				returns.push_back(std::pair<BlockId, Value>(nb, inst.ops[0]));
 				inst.op = Opcode::Jump;
 				inst.type = Type::scalar(TypeKind::Void);
 				inst.ops[0] = Value::block(cont);
@@ -1766,7 +1768,7 @@ class InlineWaveRunner
 public:
 	InlineWaveRunner(Program& program, const OptimizerOptions& options, OptimizerStats& stats, InlineWave wave,
 		InlineBudgets& budgets, const std::vector<uint32_t>& original_size, std::vector<uint32_t>& unrolled_size,
-		const std::vector<uint8_t>& nounwind, const std::function<void(SymbolId)>& simplify,
+		const std::vector<uint8_t>& nounwind, const Simplifier& simplify,
 		bool source_required = false)
 		: program_(program), options_(options), stats_(stats), wave_(wave), budgets_(budgets),
 		  original_size_(original_size), unrolled_size_(unrolled_size), nounwind_(nounwind), simplify_(simplify),
@@ -1806,7 +1808,7 @@ private:
 	const std::vector<uint32_t>& original_size_;
 	std::vector<uint32_t>& unrolled_size_;
 	const std::vector<uint8_t>& nounwind_;
-	const std::function<void(SymbolId)>& simplify_;
+	const Simplifier& simplify_;
 	bool source_required_;
 	bool caller_cfg_changed_ = false;
 	CallGraph graph_;
@@ -2200,7 +2202,7 @@ SymbolId InlineWaveRunner::folded_copy(
 	{
 		Value c;
 		if (constant_argument(program_, caller, caller.operands[call.extra_first + k], c))
-			constants.push_back(std::make_pair(k, c));
+			constants.push_back(std::pair<uint32_t, Value>(k, c));
 	}
 	if (constants.empty())
 		return kNoId;
@@ -2464,7 +2466,9 @@ bool InlineWaveRunner::process(SymbolId caller)
 		}
 	}
 	const bool nests = !source_required_ && options_.level >= 3 && !options_.minimize_size;
-	work.assign(body.layout.rbegin(), body.layout.rend());
+	work.reserve(body.layout.size());
+	for (size_t k = body.layout.size(); k != 0; --k)
+		work.push_back(body.layout[k - 1]);
 	std::vector<BlockId> layout_next(source_required_ ? 0 : body.blocks.size(), kNoId);
 	if (!source_required_)
 		for (size_t k = 0; k + 1 < body.layout.size(); ++k)
@@ -2771,13 +2775,13 @@ void InlineWaveRunner::run()
 
 void run_inline_wave(Program& program, const OptimizerOptions& options, OptimizerStats& stats, InlineWave wave,
 	InlineBudgets& budgets, const std::vector<uint32_t>& original_size, std::vector<uint32_t>& unrolled_size,
-	const std::vector<uint8_t>& nounwind, const std::function<void(SymbolId)>& simplify)
+	const std::vector<uint8_t>& nounwind, const Simplifier& simplify)
 {
 	InlineWaveRunner runner(program, options, stats, wave, budgets, original_size, unrolled_size, nounwind, simplify);
 	runner.run();
 }
 
-void run_source_inline_wave(Program& program, const std::function<void(SymbolId)>& simplify)
+void run_source_inline_wave(Program& program, const Simplifier& simplify)
 {
 	OptimizerOptions options;
 	options.level = 0;

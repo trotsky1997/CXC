@@ -3,6 +3,7 @@
 """Current CP144 original inner compiler eight independently demanded sources, evidence-only ordinary scope."""
 import argparse,json,os,re,struct,subprocess,time
 from pathlib import Path
+from native_s40_cppgm_roles import spec
 p=argparse.ArgumentParser(description=__doc__)
 for k in ("compiler","source-root","inner","historical-receipt","directory"):p.add_argument("--"+k,type=Path,required=True)
 a=p.parse_args();driver=a.compiler.resolve(strict=True);sdk=driver.parent.parent;root=a.source_root.resolve(strict=True)
@@ -12,19 +13,6 @@ inner=a.inner.resolve(strict=True);prior=load(inner/"observation.json")
 assert prior["rc"]==0 and prior["argv"][0]==str(driver) and prior["objectBytes"]==(inner/"actual.obj").stat().st_size==1059480
 assert prior["actualStrongRole"]=="_Z15cxc_native_mainiPPc" and not prior["typedFactsRequested"] and not prior["typedFactsVerified"]
 raw=(inner/"physical-symbols.txt").read_text();actual=set(prior["namedPhysicalImports"])
-# Exact physical CPPgm UND role identities, not hypothetical maintenance imports.
-spec=[
- ("native_compile_facts","gpu_compile/native_compile_facts",3051,["_ZN3cxc11gpu_compile23same_compile_facts_pathERKSsS2_"]),
- ("lookup","sema/lookup",48483,["_ZN4sema10NameLookup7reserveEj"]),
- ("syntax_unit","syntax/syntax_unit",8356,["_ZN6syntax10SyntaxUnit21inspect_module_sourceERNS_20ModuleIntentDocumentEbb",
-    "_ZN6syntax10SyntaxUnit5parseEv","_ZN6syntax10SyntaxUnitC1ERK19PreprocessorOptionsRKSsbP23NativeTuDependencyFactsPSiPKN6driver19NativeCpp2SourceMapE",
-    "_ZNK6syntax10SyntaxUnit6locateERK13InternalError"]),
- ("aarch64_environment","driver/aarch64_environment",4571,["_ZN6driver19add_aarch64_headersER19PreprocessorOptionsRKSsS3_NS_16StandardIncludesE"]),
- ("wasm_environment","driver/wasm_environment",3319,["_ZN6driver16add_wasm_headersER19PreprocessorOptionsRKSsS3_NS_16StandardIncludesE"]),
- ("wasm_link_options","driver/wasm_link_options",890,["_ZN6driver22parse_wasm_link_optionERKSt6vectorISsSaISsEERmRN7backend15WasmLinkOptionsE"]),
- ("host_link","driver/host_link",3558,["_ZN6driver22parse_host_link_optionERKSt6vectorISsSaISsEERmmPNS_15HostLinkOptionsE"]),
- ("parser_state","syntax/parser_state",16648,["_ZNK6syntax11ParserState8countersEv"]),
-]
 history=load(a.historical_receipt)
 for name,role,extent,demands in spec:
     rel="dev/src/"+role+".cpp";found=[x for x in history["sourceInventory"] if x["relative"]==rel]

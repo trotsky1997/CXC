@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "driver/native_strict_module_program.h"
 #include <cassert>
+#include <fstream>
 #include <iostream>
 int main(int argc,char** argv) {
     using namespace driver;

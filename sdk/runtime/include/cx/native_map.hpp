@@ -4,7 +4,7 @@
 #error "selected Native map requires -ffreestanding"
 #endif
 #define CX_NATIVE_SELECTED_MAP 1
-#include "linked_container.hpp"
+#include <cx/linked_container.hpp>
 #undef CX_NATIVE_SELECTED_MAP
 #include <functional>
 #include <initializer_list>
@@ -260,4 +260,38 @@ public:
         size_=0;
     }
 };
+
+// Match the ordered range of actual key/value pairs. Lookup equivalence
+// under Compare alone does not establish key equality.
+template<class Key, class T, class Compare, class Allocator>
+    requires requires(const Key& k, const T& v) { bool(k == k); bool(v == v); }
+inline bool operator==(const map<Key,T,Compare,Allocator>& left,
+                       const map<Key,T,Compare,Allocator>& right) {
+    if (left.size() != right.size()) return false;
+    auto other = right.begin();
+    for (const auto& item : left) {
+        if (!(item.first == other->first) || !(item.second == other->second)) return false;
+        ++other;
+    }
+    return true;
+}
+
+// Lexicographic value order uses the key's own relation, independently
+// of the comparator used to place nodes in the map.
+template<class Key, class T, class Compare, class Allocator>
+    requires requires(const Key& k, const T& v) { bool(k < k); bool(v < v); }
+inline bool operator<(const map<Key,T,Compare,Allocator>& left,
+                      const map<Key,T,Compare,Allocator>& right) {
+    auto a = left.begin();
+    auto b = right.begin();
+    while (a != left.end() && b != right.end()) {
+        if (a->first < b->first) return true;
+        if (b->first < a->first) return false;
+        if (a->second < b->second) return true;
+        if (b->second < a->second) return false;
+        ++a;
+        ++b;
+    }
+    return a == left.end() && b != right.end();
+}
 } // namespace std

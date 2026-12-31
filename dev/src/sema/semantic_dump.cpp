@@ -26,7 +26,7 @@ void AppendWideEnumeratorValue(const WideEnumeratorEntity& enumerator, std::stri
 		*--start = static_cast<char>('0' + magnitude % 10);
 		magnitude /= 10;
 	} while (magnitude != 0);
-	out.append(start, end);
+	out.append(start, static_cast<size_t>(end - start));
 }
 
 namespace {
@@ -231,7 +231,7 @@ void DumpWriter::scope(const Scope* root, unsigned depth)
 	// Scopes nest as deeply as the source's blocks and classes: an explicit
 	// stack of (scope, depth) keeps the walk off the call stack.
 	std::vector<std::pair<const Scope*, unsigned>> stack;
-	stack.push_back(std::make_pair(root, depth));
+	stack.push_back({ root, depth });
 	std::vector<const Scope*> children;
 	while (!stack.empty())
 	{
@@ -251,7 +251,7 @@ void DumpWriter::scope(const Scope* root, unsigned depth)
 				children.push_back(child);
 		}
 		for (size_t i = children.size(); i-- > 0;)
-			stack.push_back(std::make_pair(children[i], level + 1));
+			stack.push_back({ children[i], level + 1 });
 	}
 }
 

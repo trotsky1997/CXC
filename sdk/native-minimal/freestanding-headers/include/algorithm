@@ -5,6 +5,7 @@
 #include <cx/algorithm_primitives.hpp>
 namespace std {
 using cx::rt::algorithm::min;
+using cx::rt::algorithm::max;
 using cx::rt::algorithm::find;
 using cx::rt::algorithm::count;
 using cx::rt::algorithm::find_if;
@@ -17,8 +18,13 @@ using cx::rt::algorithm::move;
 using cx::rt::algorithm::fill;
 using cx::rt::algorithm::transform;
 using cx::rt::algorithm::reverse;
+using cx::rt::algorithm::push_heap;
+using cx::rt::algorithm::pop_heap;
+using cx::rt::algorithm::sort;
+using cx::rt::algorithm::unique;
 using cx::rt::algorithm::lower_bound;
 using cx::rt::algorithm::upper_bound;
+using cx::rt::algorithm::inplace_merge;
 using cx::rt::algorithm::binary_search;
 using cx::rt::algorithm::remove;
 }

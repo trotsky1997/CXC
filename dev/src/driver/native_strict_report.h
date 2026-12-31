@@ -7,7 +7,6 @@
 #include "native/object/native_runtime_obligation_record.h"
 #include "sema/native_strict_allocation_source.h"
 #include <cstdint>
-#include <ostream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -406,8 +405,9 @@ struct NativeStrictReport {
             provisional_record.lowir_correlation==provisional_allocation.function&&
             provisional_record.extent==provisional_extent;
     }
-    bool write_provisional(std::ostream& out,const std::string& source,const std::string& object,
+    bool write_provisional(support::JsonSink& sink,const std::string& source,const std::string& object,
                            const std::string& archive,const sema::NativeAllocationRoleSource& role) const {
+        support::JsonWriter out(sink);
         if(!provisional_complete())return false;
         out<<"{\"schema\":\"cxc.native-runtime-obligations.v1\",\"scope\":\"native-selected-runtime-obligations-v1\","
               "\"provisional\":true,\"accepted\":false,\"compileProofComplete\":true,\"source\":";
@@ -432,7 +432,8 @@ struct NativeStrictReport {
         return bool(out);
     }
 
-    bool write(std::ostream& out) const {
+    bool write(support::JsonSink& sink) const {
+        support::JsonWriter out(sink);
         out << "{\"kind\":\"policy\",\"schema\":\"cxc.native.safety.v1\",\"mode\":1,"
                "\"backend\":\"native\",\"frontend\":\"CXCfronted\",\"scope\":\"native-runtime-scope-v1\",\"rulesScope\":\"native-language-rules-v1\",\"coreUnionScope\":\"native-core-active-union-v1\",\"coreArrayScope\":\"native-core-fixed-array-v1\",\"coreByteScope\":\"native-core-byte-array-v1\",\"coreTlsScope\":\"native-private-scalar-tls-v1\",\"coreWideScalarScope\":\"native-lp64-unsigned-distance-v1\",\"coreWideNarrowingScope\":\"native-lp64-guarded-u32-v1\",\"coreMutableBoolScope\":\"native-same-tu-mutable-bool-v1\",\"coreArrayViewScope\":\"native-same-tu-readonly-byte-view-v1\",\"coreWideAdditionScope\":\"native-lp64-ptrdiff-guarded-addition-v1\",\"coreSignedDescriptorScope\":\"native-lp64-guarded-descriptor-result-v1\",\"coreInputRangeScope\":\"native-lp64-guarded-input-range-v1\",\"coreEnumScope\":\"native-same-tu-u8-enum-v1\",\"coreTypeOnlyTemplateScope\":\"native-type-identity-patterns-v1\",\"coreInertByteRecordScope\":\"native-inert-byte-record-layout-v1\",\"coreInertOpaqueScope\":\"native-inert-opaque-record-identity-v1\",\"coreStaticScalarMemberScope\":\"native-static-scalar-member-v1\",\"fullStrict\":false,\"cxxEdition\":"
             << cxx_edition << "}\n";

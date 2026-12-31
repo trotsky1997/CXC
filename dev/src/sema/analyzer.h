@@ -261,6 +261,8 @@ private:
     void predeclare_native_imports(const std::vector<NativeModuleImportSpec>&,
                                    std::vector<NativeModuleImportBinding>&,Scope*);
 	friend struct AnalyzerClassCompleter;
+	// Read existing declaration constraints and cached specializations only.
+	friend struct NativeStrictTemplateAudit;
 	friend class ConstantEvaluator;
 	friend class ConstantInterpreter;
 

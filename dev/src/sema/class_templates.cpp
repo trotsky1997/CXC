@@ -3371,12 +3371,14 @@ void Analyzer::link_declared_member_patterns(const FunctionEntity* function)
 	const FunctionEntity* member = function->primary != nullptr ? function->primary : function;
 	if (PatternOf(member) != nullptr || member->primary != nullptr)
 		return;
-	for (auto i = class_instantiations_.rbegin(); i != class_instantiations_.rend(); ++i)
+	for (size_t i = class_instantiations_.size(); i-- > 0;)
 	{
-		if (i->entity->scope != member->owner)
+		const auto& frame = class_instantiations_[i];
+		if (frame.entity->scope != member->owner)
 			continue;
-		link_member_patterns(*i->pattern, *i->copy, i->linked, i->declared);
-		i->linked = std::max(i->linked, i->declared);
+		link_member_patterns(*frame.pattern, *frame.copy, frame.linked, frame.declared);
+		auto& current = class_instantiations_[i];
+		current.linked = std::max(current.linked, current.declared);
 		return;
 	}
 }

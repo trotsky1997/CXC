@@ -23,6 +23,43 @@
 #include <vector>
 
 namespace sema {
+// A demand list alone misses specializations formed in unevaluated
+// contexts. Inspect Analyzer::specialize's actual cache once, charging
+// its entire capacity to the same per-unit Strict work budget.
+struct NativeStrictTemplateAudit {
+    // Recover only the recorded source constraint. No satisfaction query.
+    static bool constraint(const Analyzer& a,const FunctionEntity* f,const ConstraintPredicate*& c) {
+        c=a.function_constraint(f);
+        return c==a.template_constraint(HeadOf(f));
+    }
+    enum class Role { RemoveReference,Forward,EnumExchange,UnionExchange };
+    struct Pattern {
+        Role role;
+        const ClassEntity* transform;
+        bool exchange() const {return role==Role::EnumExchange||role==Role::UnionExchange;}
+    };
+    using Patterns=std::unordered_map<const FunctionEntity*,Pattern>;
+    static bool none_selected(const Analyzer& analyzer,
+                              const Patterns& patterns,
+                              std::size_t& budget,const FunctionEntity*& selected) {
+        const auto& cache=analyzer.specializations_;
+        const auto slots=cache.capacity();
+        if(slots>budget)return false;
+        budget-=slots;
+        // One use can specialize both an exchange and its move helper.
+        // Diagnostics must not depend on the specialization table order.
+        const auto note=[&](const FunctionEntity* f) {
+            if(f&&patterns.contains(f)&&(!selected||f->definition_location<selected->definition_location))selected=f;
+        };
+        const bool complete=cache.visit_bounded(slots,[&](const SpecializationKey& key,Entity* const& entity) {
+            if(!key.primary||!entity)return false;
+            if(key.primary->kind==EntityKind::Function)note(static_cast<const FunctionEntity*>(key.primary));
+            if(entity->kind==EntityKind::Function)note(static_cast<const FunctionEntity*>(entity)->primary);
+            return true;
+        });
+        return complete&&!selected;
+    }
+};
 namespace {
 using namespace syntax;
 enum class Origin : uint8_t { unknown, automatic, temporary, stable };
@@ -250,6 +287,7 @@ class Check {
     // Exact actual namespace declarations, indexed once on first written enum.
     bool enum_indexed_=false;
     std::unordered_map<const EnumSpecifier*,const EnumEntity*> enum_definitions_;
+    std::unordered_set<const EnumEntity*> inert_int_enums_;
     std::unordered_set<const EnumEntity*> enum_shapes_;
     std::unordered_set<const EnumeratorEntity*> enum_values_;
     std::unordered_set<const ClassEntity*> type_only_patterns_;
@@ -389,6 +427,12 @@ class Check {
 #include "sema/native_strict_expected_alternative.inc"
 #include "sema/native_strict_mixed_storage.inc"
 #include "sema/native_strict_unexpected_source.inc"
+    using InertRole=NativeStrictTemplateAudit::Role;
+    using InertPattern=NativeStrictTemplateAudit::Pattern;
+    NativeStrictTemplateAudit::Patterns inert_functions_;
+#include "sema/native_strict_reference_cast.inc"
+#include "sema/native_strict_exchange.inc"
+#include "sema/native_strict_inert_function.inc"
     bool type_only_template(const TemplateDecl& t) {
         const auto* list=t.parameters;
         const auto* d=t.declaration;
@@ -510,8 +554,10 @@ class Check {
         return true;
     }
     void check_inert_demands() {
-        if(!audit_cv_compositions()||!audit_unary_predicates()||!audit_remove_pointer_patterns())return;
-        if(inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&inert_opaque_classes_.empty()&&static_scalar_classes_.empty())return;
+        if(!audit_cv_compositions()||!audit_unary_predicates()||!audit_remove_pointer_patterns()||
+           !audit_inert_functions())return;
+        if(inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
+           inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty())return;
         const auto audit=[&](const DemandList* node) {
             while(node) {
                 if(!step(UINT32_MAX))return;
@@ -520,6 +566,9 @@ class Check {
                 if(!inert_byte_records_.empty())++out_.inert_record_demand_checks;
                 const auto* f=node->function;
                 if(!f){unknown(UINT32_MAX,"missing actual runtime demand identity");return;}
+                if(inert_function_demand(f)) {
+                    unknown(UINT32_MAX,"runtime demand on a declaration-only function template");return;
+                }
                 if(!check_opaque_demand(f))return;
                 const auto* scope=f->owner;
                 if(scope&&scope->kind==ScopeKind::Class&&scope->entity&&scope->entity->kind==EntityKind::Class) {
@@ -707,6 +756,58 @@ class Check {
         return summaries_&&grouped_expected_&&grouped_observation_&&grouped_observation_->enum_declarations==1&&
             t&&t->kind==TypeKind::Enum&&!t->cv&&t->dependence!=2&&t->entity==grouped_expected_->enumeration&&
             same_type(t,grouped_expected_->enumeration->type);
+    }
+    // Unscoped enumerators are bound in the enclosing namespace. Prove a
+    // literal-only definition there without publishing runtime enum facts.
+    bool inert_int_enum(const EnumDecl& declaration,const Scope* owner) {
+        const auto* spec=declaration.enum_specifier;
+        if(summaries_||unexpected_enrolled_||expected_provider_witness_||analyzer_.c_source()||
+           !owner||owner->kind!=ScopeKind::Namespace||!spec||spec->scoped||
+           !spec->has_body||spec->attributes||!plain_name(spec->name)||spec->name->qualified()||
+           !spec->enumerators.size||spec->enumerators.size>256)return false;
+        const auto* base=spec->underlying;
+        if(!base||base->declarator||base->specifiers.size!=1||
+           base->specifiers[0].kind!=DeclSpecKind::Keyword||base->specifiers[0].keyword!=TokenKind::KW_INT)return false;
+        const auto* name=spec->name->last().identifier;
+        if(!name)return false;
+        const auto* entry=graph_.names.find(owner,name);
+        const auto* tag=entry?entry->tag:nullptr;
+        // binding_identity checks both tag->type and en->type via same_type.
+        if(!tag||tag->kind!=BindingKind::Type||tag->key!=TokenKind::KW_ENUM||tag->scoped||tag->hidden||
+           tag->declared_in!=owner||tag->name!=name||tag->invisible||tag->introduced_by_using||
+           !tag->entity||tag->entity->kind!=EntityKind::Enum||!binding_identity(tag))return false;
+        const auto* en=static_cast<const EnumEntity*>(tag->entity);
+        uint64_t size=0,align=0;
+        if(en->definition!=spec||!en->defined||en->scoped||en->scope||!en->fixed||en->negative||
+           en->definition_active||en->templ||en->owner!=owner||en->name!=name||
+           !en->type||en->type->kind!=TypeKind::Enum||en->type->entity!=en||en->type->cv||
+           en->type->dependence==2||en->type->target!=target_model::Target::Linux||
+           !int32(en->underlying)||en->underlying->cv||en->underlying->dependence==2||
+           en->underlying->target!=en->type->target||!checked_type(en->underlying)||
+           !analyzer_.object_layout(en->type,size,align)||size!=4||align!=4)return false;
+        // The tag and its enumerators form a contiguous run. Later unrelated
+        // namespace declarations may follow the final enumerator.
+        const auto* actual=tag->next;
+        for(const auto& written:spec->enumerators) {
+            uint64_t value=0;
+            if(!step(written.location)||!written.name||!literal_int32(written.value,value)||
+               (written.value->facts->flags&(kDependentUse|kValueDependentUse|kUserConverted|kUserLiteral))||
+               written.value->facts->type->dependence==2||
+               !same_type(written.value->facts->type,en->underlying))return false;
+            const auto* e=graph_.names.find(owner,written.name);
+            const auto* b=e?e->value:nullptr;
+            if(!b||b!=actual||b->kind!=BindingKind::Enumerator||b->declaration!=tag||b->hidden||
+               b->declared_in!=owner||b->name!=written.name||b->invisible||b->introduced_by_using||
+               b->value_dependent||!b->entity||b->entity->kind!=EntityKind::Enumerator||!binding_identity(b))return false;
+            const auto* v=static_cast<const EnumeratorEntity*>(b->entity);
+            if(v->enumeration!=en||v->owner!=owner||v->name!=written.name||v->argument||
+               v->value_dependent||v->extended_value||v->value.bits!=value||
+               !same_type(v->type,en->type)||!same_type(v->value.type,en->type))return false;
+            actual=actual->next;
+        }
+        if((actual&&actual->declaration==tag)||!inert_int_enums_.insert(en).second)return false;
+        ++out_.enum_declaration_checks;out_.enum_enumerator_checks+=spec->enumerators.size;
+        return true;
     }
     void enum_declaration(const EnumDecl& declaration) {
         const auto* spec=declaration.enum_specifier;
@@ -2892,7 +2993,11 @@ class Check {
                 continue;
             }
             switch(d->kind) {
-            case DeclKind::Enum:enum_declaration(static_cast<const EnumDecl&>(*d));break;
+            case DeclKind::Enum:{
+                const auto& en=static_cast<const EnumDecl&>(*d);
+                if(!inert_int_enum(en,item.lexical))enum_declaration(en);
+                break;
+            }
             case DeclKind::Class:
                 if(!inert_opaque_forward(static_cast<const ClassDecl&>(*d),item.lexical)&&
                    !inert_byte_record(static_cast<const ClassDecl&>(*d))&&
@@ -2982,7 +3087,8 @@ class Check {
                     !unexpected_enrolled_template(td,item.lexical)&&
                     !expected_provider_unexpected_template(td,item.lexical)&&
                     !expected_provider_primary_template(td,item.lexical)&&
-                    !expected_provider_void_forward_template(td,item.lexical))template_pattern(td);
+                    !expected_provider_void_forward_template(td,item.lexical)&&
+                    !inert_function_template(td,item.lexical))template_pattern(td);
                 break;}
             case DeclKind::Alias:{const auto& a=static_cast<const AliasDecl&>(*d);
                 if(!summaries_) {

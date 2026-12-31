@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0
+// Exact declaration-only function templates. None may enter the ordinary
+// template, function definition or checked runtime body sets.
+    bool inert_function_template(const TemplateDecl& t,const Scope* owner) {
+        if(summaries_||unexpected_enrolled_||expected_provider_witness_||allocation_role_||analyzer_.c_source()||
+           !owner||owner->kind!=ScopeKind::Namespace||!t.declaration||t.declaration->kind!=DeclKind::Function||
+           !t.parameters||t.parameters->parameters.size!=1||TemplateConstraint(t))return false;
+        const auto& d=static_cast<const FunctionDecl&>(*t.declaration);
+        const auto* b=d.declared;
+        const auto* f=function(b);
+        if(!f||!f->is_constexpr||f->is_consteval||!f->templated||f->member||f->instantiated||
+           f->primary||PatternOf(f)||ArgumentsOf(f)||f->explicit_specialization||f->explicit_instantiation||
+           f->extern_instantiation||f->instantiation!=FactState::NotStarted||!f->defined||f->unanalyzed_body||
+           f->definition_location!=d.location+1||!f->inline_member||!f->is_inline||f->deleted||
+           f->used||f->definition_demanded||f->demand_node||
+           f->demands||f->last_demand||f->default_arguments||f->constraint_predicate||f->is_operator||
+           !f->exception_spec||!f->nothrow||f->noexcept_pending||graph_.throw_specification(f)||
+           f->internal_linkage||f->c_linkage||f->builtin!=BuiltinFunction::None||!explicit_abi_supported(f)||
+           f->owner!=owner||!f->name||b->name!=f->name||b->kind!=BindingKind::Function||
+           b->declared_in!=owner||b->introduced_by_using||b->hidden||b->invisible||!same_type(b->type,f->type))return false;
+        const auto* h=HeadOf(f);
+        const auto* scope=f->template_parameters;
+        if(!h||h->count!=1||h->trailing_pack!=1||!h->parameters||f->templ->trailing_result||
+           f->templ->definition_type||!scope||scope->parent!=owner||!f->scope||
+           f->scope->kind!=ScopeKind::Function||f->scope->entity!=f||f->scope->parent!=scope||
+           !selector_type_head(t.parameters->parameters[0],h->parameters[0],scope,0,false,
+               h->defaults?h->defaults[0]:nullptr,h->default_values?h->default_values[0]:nullptr)||
+           h->parameters[0]->owner!=scope)return false;
+        const auto* entry=graph_.names.find(owner,f->name);
+        bool found=false;
+        for(const auto* n=entry?entry->functions:nullptr;n;n=n->next) {
+            if(!step(t.location))return false;
+            if(function(n->binding)!=f)continue;
+            if(found||n->binding!=b)return false;
+            found=true;
+        }
+        if(!found)return false;
+        const ConstraintPredicate* predicate=nullptr;
+        if(!NativeStrictTemplateAudit::constraint(analyzer_,f,predicate))return false;
+        if(predicate) {
+            if(!exchange_signature(d,f,h->parameters[0],predicate))return false;
+        } else if(!cast_signature(d,f,h->parameters[0]))return false;
+        ++out_.lookup_identity_checks;
+        return true;
+    }
+    bool inert_function_demand(const FunctionEntity* f) const {
+        return !inert_functions_.empty()&&(inert_functions_.contains(f)||
+            inert_functions_.contains(f->primary)||inert_functions_.contains(PatternOf(f)));
+    }
+    bool audit_inert_functions() {
+        if(inert_functions_.empty())return true;
+        for(const auto& [f,pattern]:inert_functions_) {
+            if(!step(f->definition_location-1))return false;
+            if((!pattern.exchange()&&!transform_mask(pattern.transform,transform_lref|transform_rref))||
+               definitions_.contains(f)||template_patterns_.contains(f)) {
+                unknown(f->definition_location-1,pattern.exchange()?"invalid declaration-only exchange identity":
+                    "invalid declaration-only reference cast identity");return false;
+            }
+        }
+        for(const auto* f:analyzer_.explicit_instantiations()) {
+            if(!step(UINT32_MAX))return false;
+            if(!f||inert_function_demand(f)) {
+                const bool exchange=f&&f->primary&&inert_functions_.contains(f->primary)&&
+                    inert_functions_.at(f->primary).exchange();
+                unknown(UINT32_MAX,exchange?"explicit instantiation of a declaration-only exchange template":
+                    "explicit instantiation of a declaration-only reference cast template");return false;
+            }
+        }
+        const FunctionEntity* selected=nullptr;
+        if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,budget_,selected)) {
+            if(selected)unknown(selected->definition_location-1,inert_functions_.at(selected).exchange()?
+                "specialization of a declaration-only exchange template":
+                "specialization of a declaration-only reference cast template");
+            else unknown(UINT32_MAX,"cannot complete bounded function template specialization audit");
+            return false;
+        }
+        return true;
+    }

@@ -1,8 +1,7 @@
 #pragma once
 
-#include <functional>
-
 #include "opt/call_graph.h"
+#include "opt/simplifier.h"
 #include "opt/passes.h"
 
 // Bounded inlining of direct calls (PA33 O1+). Three waves over the
@@ -51,7 +50,7 @@ struct InlineBudgets
 // the definitions proved nonthrowing so far.
 void run_inline_wave(lowir::Program& program, const OptimizerOptions& options, OptimizerStats& stats, InlineWave wave,
 	InlineBudgets& budgets, const std::vector<uint32_t>& original_size, std::vector<uint32_t>& unrolled_size,
-	const std::vector<uint8_t>& nounwind, const std::function<void(lowir::SymbolId)>& simplify);
+	const std::vector<uint8_t>& nounwind, const Simplifier& simplify);
 
 // Materialize a call's by-address scalar arguments before substituting it.
 void materialize_call_arguments(
@@ -61,6 +60,6 @@ void materialize_call_arguments(
 // Their exception regions remain nested in the caller. This is separate from
 // the optional, budgeted LowIR force_inline optimization contract.
 void inline_source_required(lowir::Program& program);
-void run_source_inline_wave(lowir::Program& program, const std::function<void(lowir::SymbolId)>& simplify);
+void run_source_inline_wave(lowir::Program& program, const Simplifier& simplify);
 
 } // namespace opt

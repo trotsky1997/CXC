@@ -533,7 +533,7 @@ public:
 namespace std {
 // Exact selected byte owner equality required by the binary tuple
 // consumer. Ordinary live elements only, never unused capacity, owner
-// addresses or object representation. No generic vector relation.
+// addresses or object representation.
 inline bool operator==(const vector<unsigned char,allocator<unsigned char>>& left,
                        const vector<unsigned char,allocator<unsigned char>>& right) noexcept {
     static_assert(cx::rt::finite_vector_detail::supported<unsigned char>::value,
@@ -542,6 +542,33 @@ inline bool operator==(const vector<unsigned char,allocator<unsigned char>>& lef
     const size_t count=left.size();
     for(size_t i=0;i<count;++i)
         if(left[i]!=right[i])return false;
+    return true;
+}
+
+// No ordering by address. Compare only the common live prefix, then
+// lengths. The binary payload compares unsigned bytes including NUL.
+template<class T>
+    requires (cx::rt::is_same<T,unsigned char>::value ||
+              (__is_class(T) && requires(const T& a, const T& b) { bool(a < b); }))
+inline bool operator<(const vector<T,allocator<T>>& a, const vector<T,allocator<T>>& b)
+    noexcept(cx::rt::is_same<T,unsigned char>::value) {
+    const size_t common = a.size() < b.size() ? a.size() : b.size();
+    for (size_t i = 0; i < common; ++i) {
+        if (a[i] < b[i]) return true;
+        if (b[i] < a[i]) return false;
+    }
+    return a.size() < b.size();
+}
+
+// Class-valued arrays must compare their live elements directly. Allowing
+// an implicit conversion of both arrays to their element (e.g. a JSON
+// value) instead can recurse without ever comparing an element.
+template<class T>
+    requires (__is_class(T) && requires(const T& a, const T& b) { bool(a == b); })
+inline bool operator==(const vector<T,allocator<T>>& left, const vector<T,allocator<T>>& right) {
+    if (left.size() != right.size()) return false;
+    for (size_t i = 0; i < left.size(); ++i)
+        if (!(left[i] == right[i])) return false;
     return true;
 }
 

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "functional_core.hpp"
-#include "floating_hash_core.hpp"
-#include "text_hash_core.hpp"
-#include "copyable_enum_callback.hpp"
-#include "native_exception_base.hpp"
+#include <cx/functional_core.hpp>
+#include <cx/floating_hash_core.hpp>
+#include <cx/text_hash_core.hpp>
+#include <cx/copyable_enum_callback.hpp>
+#include <cx/native_exception_base.hpp>
 #include <string>
 
 // Selected finite Native parser-functional component; deliberately not
@@ -21,10 +21,21 @@ template<> struct less<void> {
     template<class L,class R>
     constexpr auto operator()(L&& left,R&& right) const
         -> decltype(cx::rt::less<void>{}(cx::rt::forward<L>(left),cx::rt::forward<R>(right))) {
-        static_assert(!cx::rt::is_pointer<cx::rt::remove_cvref_t<L>>::value &&
-                      !cx::rt::is_pointer<cx::rt::remove_cvref_t<R>>::value,
-                      "selected less does not provide pointer total ordering");
-        return cx::rt::less<void>{}(cx::rt::forward<L>(left),cx::rt::forward<R>(right));
+        using A=cx::rt::remove_cvref_t<L>;
+        using B=cx::rt::remove_cvref_t<R>;
+        // Heterogeneous map lookup compares a live C string with a
+        // counted key by value. Never order two addresses this way.
+        if constexpr (cx::rt::is_same<A,string>::value &&
+                      (cx::rt::is_same<B,char*>::value || cx::rt::is_same<B,const char*>::value))
+            return left.compare(right)<0;
+        else if constexpr (cx::rt::is_same<B,string>::value &&
+                           (cx::rt::is_same<A,char*>::value || cx::rt::is_same<A,const char*>::value))
+            return right.compare(left)>0;
+        else {
+            static_assert(!cx::rt::is_pointer<A>::value && !cx::rt::is_pointer<B>::value,
+                          "selected less does not provide pointer total ordering");
+            return cx::rt::less<void>{}(cx::rt::forward<L>(left),cx::rt::forward<R>(right));
+        }
     }
 };
 template<class T=void> struct equal_to : cx::rt::equal_to<T> {

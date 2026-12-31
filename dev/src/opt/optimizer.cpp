@@ -1,10 +1,7 @@
 #include "opt/optimizer.h"
 
 #include <algorithm>
-#include <chrono>
-#include <cstdio>
 #include <cstdlib>
-#include <sstream>
 
 #include "lowir/builder.h"
 #include "lowir/text_writer.h"
@@ -15,6 +12,9 @@
 #include "opt/bit_recurrences.h"
 #include "opt/interprocedural.h"
 #include "opt/passes.h"
+#include "opt/optimizer_analysis.h"
+#include "opt/optimizer_report.h"
+#include "support/phase_clock.h"
 #include "support/checked_u32_limit.h"
 
 namespace opt {
@@ -146,20 +146,18 @@ void verify(const FunctionContext& context, const char* pass)
 	{
 		if (dump == nullptr || !unlinked_definition_used(context))
 			return;
-		std::fprintf(stderr, "lowiropt verify: unlinked definition used after %s in @%s\n", pass,
-			context.program.spelling(context.program.symbols[context.symbol].name));
+		report::unlinked(pass, context.program.spelling(context.program.symbols[context.symbol].name));
 		lowir::write_program_file(context.program, dump);
 		return;
 	}
-	std::fprintf(stderr, "lowiropt verify: invalid after %s in @%s: %s\n", pass,
-		context.program.spelling(context.program.symbols[context.symbol].name),
+	report::invalid(pass, context.program.spelling(context.program.symbols[context.symbol].name),
 		lowir::describe(context.program, diagnostic).c_str());
 	if (dump != nullptr)
 	{
 		lowir::write_program_file(context.program, dump);
 		return;
 	}
-	std::exit(3);
+	report::stop();
 }
 
 // OptimizerOptions::verify_passes: the instruction blocks and use counts a
@@ -175,13 +173,13 @@ void verify_kept_analyses(const FunctionContext& context, const char* pass)
 	{
 		std::vector<BlockId> fresh;
 		map_instruction_blocks(body, fresh);
-		stale = fresh != context.block_of;
+		stale = analysis::stale(fresh, context.block_of);
 	}
 	if (context.uses_version == context.version && context.uses_size == body.temps.size())
 	{
 		std::vector<uint32_t> fresh;
 		count_uses(body, fresh);
-		stale = stale || fresh != context.uses;
+		stale = stale || analysis::stale(fresh, context.uses);
 	}
 	// (An EH instruction the context's reading of the body did not meet.)
 	bool missed = false;
@@ -191,10 +189,8 @@ void verify_kept_analyses(const FunctionContext& context, const char* pass)
 				missed = i < context.eh_read && is_eh_instruction(body.instructions[i].op);
 	if (!stale && !missed)
 		return;
-	std::fprintf(stderr, "lowiropt verify: stale %s after %s in @%s\n",
-		missed ? "EH reading" : "block map or use counts", pass,
-		context.program.spelling(context.program.symbols[context.symbol].name));
-	std::exit(3);
+	report::stale(missed, pass, context.program.spelling(context.program.symbols[context.symbol].name));
+	report::stop();
 }
 
 void enable_verify(FunctionContext& context, const OptimizerOptions& options)
@@ -268,9 +264,11 @@ public:
 private:
 	void exchange()
 	{
-		std::swap(context_.cfg, pool_.cfg);
+		analysis::exchange_cfg(context_.cfg, pool_.cfg);
 		context_.passed.swap(pool_.passed);
-		std::swap(context_.passed_stamp, pool_.passed_stamp);
+		const uint32_t stamp = context_.passed_stamp;
+		context_.passed_stamp = pool_.passed_stamp;
+		pool_.passed_stamp = stamp;
 		context_.uses.swap(pool_.uses);
 		context_.block_of.swap(pool_.block_of);
 	}
@@ -1064,6 +1062,35 @@ void materialize_call_arguments(Program& program, FunctionBody& body, BlockId b,
 	}
 }
 
+void Simplifier::operator()(SymbolId symbol) const
+{
+	if (work != nullptr)
+	{
+		simplify_function(program, symbol, stats, work->options, work->nounwind, work->unwritten,
+			work->sealed, work->return_table_names, work->unrolled);
+		return;
+	}
+	if (!program.functions[program.symbols[symbol].detail].body->code_labels.empty())
+		return;
+	FunctionContext context(program, symbol, stats, 0);
+	const PooledContext pooled(context, context_pool());
+	// Preserve named storage in full debug bodies.
+	if (program.debug == nullptr && (program.symbols[symbol].metadata.flags & SF_FORCE_INLINE) != 0)
+	{
+		materialize_storage_arguments(program, context.body);
+		promote_slots(context);
+		remove_dead_code(context);
+		strip_dead_regions(context);
+	}
+	// Fold template-dependent constant conditions before required
+	// substitution classifies recursion. Ordinary O0 bodies stay as lowered.
+	if ((program.symbols[symbol].metadata.flags & SF_FORCE_INLINE) != 0)
+		propagate_constants(context);
+	// Inlining turns a return after a noreturn call into a spurious
+	// continuation edge. Remove it before EH stacks meet at that join.
+	cleanup_cfg(context);
+}
+
 void inline_source_required(Program& program)
 {
 	OptimizerStats stats;
@@ -1086,27 +1113,7 @@ void inline_source_required(Program& program)
 				scope_dynamic_allocations(body);
 			}
 		}
-	const std::function<void(SymbolId)> simplify = [&](SymbolId symbol) {
-		if (!program.functions[program.symbols[symbol].detail].body->code_labels.empty())
-			return;
-		FunctionContext context(program, symbol, stats, 0);
-		const PooledContext pooled(context, context_pool());
-		// Preserve named storage in full debug bodies.
-		if (program.debug == nullptr && (program.symbols[symbol].metadata.flags & SF_FORCE_INLINE) != 0)
-		{
-			materialize_storage_arguments(program, context.body);
-			promote_slots(context);
-			remove_dead_code(context);
-			strip_dead_regions(context);
-		}
-		// Fold template-dependent constant conditions before required
-		// substitution classifies recursion. Ordinary O0 bodies stay as lowered.
-		if ((program.symbols[symbol].metadata.flags & SF_FORCE_INLINE) != 0)
-			propagate_constants(context);
-		// Inlining turns a return after a noreturn call into a spurious
-		// continuation edge. Remove it before EH stacks meet at that join.
-		cleanup_cfg(context);
-	};
+	const Simplifier simplify(program, stats);
 	run_source_inline_wave(program, simplify);
 }
 
@@ -1174,7 +1181,7 @@ void optimize_program(Program& program, const OptimizerOptions& options, Optimiz
 			program.symbols[binding.symbol].metadata.flags |= SF_OBJECT_ROOT;
 	OptimizerStats local;
 	OptimizerStats& stats = stats_out != nullptr ? *stats_out : local;
-	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+	const auto start = cxc::support::phase_now();
 	count_program(program, stats.instructions_in, stats.blocks_in);
 	if (options.level > 0)
 	{
@@ -1202,9 +1209,8 @@ void optimize_program(Program& program, const OptimizerOptions& options, Optimiz
 		find_sealed_globals(program, sealed);
 		uint32_t return_table_names = 0;
 		std::vector<uint32_t> unrolled;
-		const std::function<void(SymbolId)> simplify = [&](SymbolId s) {
-			simplify_function(program, s, stats, options, nounwind, unwritten, sealed, return_table_names, unrolled);
-		};
+		Simplifier::Work work{ options, nounwind, unwritten, sealed, return_table_names, unrolled };
+		const Simplifier simplify(program, stats, work);
 		// Pipeline-wide growth: forced inlining copies at most the unit's
 		// input size (at least 10,240 instructions) in total, the ordinary
 		// policies and single-call inlining twice that each (template
@@ -1297,34 +1303,12 @@ void optimize_program(Program& program, const OptimizerOptions& options, Optimiz
 	if (probes_resolved || globals_pruned || c_reachability)
 		prune_unreachable(program, stats, c_reachability);
 	count_program(program, stats.instructions_out, stats.blocks_out);
-	stats.optimize_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+	stats.optimize_ms = cxc::support::milliseconds_since(start);
 }
 
 std::string describe_stats(const OptimizerStats& s)
 {
-	std::ostringstream out;
-#if CPPGM_TELEMETRY_ENABLED
-	out << "pa33_opt_stats functions=" << s.functions << " instructions_in=" << s.instructions_in
-		<< " instructions_out=" << s.instructions_out << " blocks_in=" << s.blocks_in << " blocks_out=" << s.blocks_out
-		<< " folded=" << s.folded << " propagated=" << s.propagated << " reused=" << s.reused << " dead=" << s.dead
-		<< " branches_folded=" << s.branches_folded << " blocks_removed=" << s.blocks_removed
-		<< " blocks_merged=" << s.blocks_merged << " slots_promoted=" << s.slots_promoted
-		<< " phis_inserted=" << s.phis_inserted << " calls_inlined=" << s.calls_inlined
-		<< " calls_forwarded=" << s.calls_forwarded << " inlined_instructions=" << s.inlined_instructions
-		<< " functions_pruned=" << s.functions_pruned << " loads_reused=" << s.loads_reused
-		<< " stores_removed=" << s.stores_removed << " loops_removed=" << s.loops_removed
-		<< " loops_unrolled=" << s.loops_unrolled << " bit_recurrences_folded=" << s.bit_recurrences_folded
-		<< " bit_table_bytes=" << s.bit_table_bytes << " invariants_hoisted=" << s.invariants_hoisted
-		<< " stores_sunk=" << s.stores_sunk << " loops_vectorized=" << s.loops_vectorized
-		<< " loops_interchanged=" << s.loops_interchanged << " loops_unswitched=" << s.loops_unswitched
-		<< " counters_shifted=" << s.counters_shifted << " counters_widened=" << s.counters_widened
-		<< " multiplies_reduced=" << s.multiplies_reduced << " tail_calls_removed=" << s.tail_calls_removed
-		<< " math_calls_shared=" << s.math_calls_shared << " specialized=" << s.specialized
-		<< " calls_speculated=" << s.calls_speculated << " optimize_ms=" << s.optimize_ms;
-#else
-	(void)s;
-#endif
-	return out.str();
+	return report::stats(s);
 }
 
 } // namespace opt
