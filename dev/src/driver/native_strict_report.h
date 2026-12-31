@@ -266,6 +266,7 @@ struct NativeStrictReport {
     bool borrowed_table_absent=false;
     std::size_t borrowed_table_uses=0;
     std::size_t unused_terminators=0,absent_terminators=0;
+    std::size_t dormant_view_methods=0,absent_view_methods=0,dormant_view_failure_calls=0;
     std::size_t inline_owner_functions=0,inline_owner_absent=0,inline_owner_classes=0;
     std::size_t inline_owner_instances=0,inline_owner_calls=0;
     std::size_t dormant_predicates=0,dormant_predicates_not_lowered=0;
@@ -455,6 +456,10 @@ struct NativeStrictReport {
          (!empty_translation_unit&&dormant_search_functions==8&&dormant_search_edges==5&&dormant_search_not_lowered==8)) &&
         (borrowed_table_absent?(!empty_translation_unit&&borrowed_table_uses==2):!borrowed_table_uses)&&
         unused_terminators==absent_terminators&&(!empty_translation_unit||!unused_terminators)&&
+        dormant_view_methods==absent_view_methods&&dormant_view_methods<=4096&&
+        (!empty_translation_unit||!dormant_view_methods)&&
+        (!dormant_view_failure_calls||(dormant_view_methods&&unused_terminators&&
+            dormant_view_failure_calls<=254*unused_terminators))&&
         inline_owner_absent==inline_owner_functions&&
         ((!inline_owner_functions&&!inline_owner_classes&&!inline_owner_calls&&!inline_owner_instances)||
          (!empty_translation_unit&&inline_owner_classes&&inline_owner_functions<=4096&&
@@ -679,6 +684,10 @@ struct NativeStrictReport {
         if(unused_terminators)out
             << ",\"unusedNoreturnDeclarations\":" << unused_terminators
             << ",\"unusedNoreturnAbsent\":" << absent_terminators;
+        if(dormant_view_methods)out
+            << ",\"dormantViewMethods\":" << dormant_view_methods
+            << ",\"dormantViewAbsent\":" << absent_view_methods
+            << ",\"dormantViewFailureCalls\":" << dormant_view_failure_calls;
         if(inline_owner_functions)out
             << ",\"inlineStorageFunctions\":" << inline_owner_functions
             << ",\"inlineStorageAbsent\":" << inline_owner_absent

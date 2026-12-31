@@ -5,7 +5,7 @@ from native_s40_check import require
 from native_s40_current_posttoken_weak_exact_roles import Elf, exact_body
 from native_s40_strict_check import StrictCheck
 from native_s40strict_dispatch_tag_cli import MAIN, physical_elf
-from native_self_bootstrap import checked_unused_terminators
+from native_self_bootstrap import checked_unused_terminators, checked_view_methods
 
 C = 'extern "C" [[noreturn]] void abort() noexcept;\nnamespace std { using ::abort; }\n'
 CPP = "namespace cx::rt::native_exception_detail { [[noreturn]] void throw_view_substr_out_of_range(); }\n"
@@ -37,6 +37,18 @@ def main():
                 require(not checked_unused_terminators({**summary, field: value}), "mutated " + field)
         check.link_and_run(name, obj)
 
+    # A dormant view may report calls only in the presence of a matching
+    # declaration and an absent machine entry for every enrolled method.
+    sample = dict(baseline, dormantViewMethods=2, dormantViewAbsent=2, dormantViewFailureCalls=0)
+    require(checked_view_methods(sample), "closed method counts")
+    needs_hook = dict(sample, dormantViewFailureCalls=1)
+    require(not checked_view_methods(needs_hook), "missing termination hook")
+    paired = dict(needs_hook, unusedNoreturnDeclarations=1, unusedNoreturnAbsent=1)
+    require(checked_view_methods(paired), "paired method counts")
+    for key, value in (("dormantViewMethods", 0), ("dormantViewAbsent", 1),
+                       ("dormantViewFailureCalls", 255), ("dormantViewFailureCalls", True),
+                       ("unusedNoreturnAbsent", False), ("dormantViewExtra", 0)):
+        require(not checked_view_methods({**paired, key: value}), key)
     cases = {
         "definition": "[[noreturn]] void stop(){return;}" + MAIN,
         "call": LOCAL + "int main(){stop();}",

@@ -646,6 +646,12 @@ public:
     // Observe the actual lowering map without creating a missing symbol.
     lowir::SymbolId existing_variable_symbol(const sema::VariableEntity* v) const {return symbols_.find(v);}
     lowir::SymbolId existing_function_symbol(const sema::FunctionEntity* f) const {return symbols_.find(f);}
+    // An absence proof must cover base/deleting ABI entries and local
+    // inline copies even when there is no complete-object entry.
+    bool has_function_entry(const sema::FunctionEntity* f) const {
+        return symbols_.find(f)!=PointerMap::kMissing||base_symbols_.find(f)!=PointerMap::kMissing||
+            deleting_symbols_.find(f)!=PointerMap::kMissing||inline_copies_.find(f)!=PointerMap::kMissing;
+    }
     // Observe the sole already-emitted aggregate constructor in this
     // unit. No lookup by a rendered name and no new helper demand.
     lowir::SymbolId existing_aggregate_symbol(const sema::ClassEntity* entity,uint32_t count) const {

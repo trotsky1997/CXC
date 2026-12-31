@@ -2711,6 +2711,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             const sema::VariableEntity* borrowed_table=nullptr;
             const sema::FunctionEntity* borrowed_lookup=nullptr;
             std::vector<const sema::FunctionEntity*> unused_terminators;
+            std::vector<const sema::FunctionEntity*> dormant_view_methods;
             std::vector<const sema::FunctionEntity*> inline_owners;
             std::vector<const sema::FunctionEntity*> dormant_predicates;
             std::vector<const sema::FunctionEntity*> dormant_searches;
@@ -3293,6 +3294,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->borrowed_table_uses+=result.borrowed_table_uses;
                 unused_terminators=std::move(result.unused_terminators);
                 strict->unused_terminators+=unused_terminators.size();
+                dormant_view_methods=std::move(result.dormant_view_methods);
+                strict->dormant_view_methods+=dormant_view_methods.size();
+                strict->dormant_view_failure_calls+=result.dormant_view_failure_calls;
                 inline_owners=std::move(result.inline_owner_functions);
                 strict->inline_owner_functions+=inline_owners.size();
                 strict->inline_owner_classes+=result.inline_owner_classes;
@@ -3461,22 +3465,35 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 invocation.recheck->proof.reject("lowered-symbol");
             if(strict&&(borrowed_table||borrowed_lookup)) {
                 if(!borrowed_table||!borrowed_lookup||
-                   lowering.existing_function_symbol(borrowed_lookup)!=lowir::kNoId||
+                   lowering.has_function_entry(borrowed_lookup)||
                    lowering.existing_variable_symbol(borrowed_table)!=lowir::kNoId) {
                     strict->findings.push_back({"CXN0001","borrowed table or lookup reached lowering",path,0,0,true});
                     return strict_result(invocation,*strict);
                 }
                 strict->borrowed_table_absent=true;
             }
+            if(strict)for(const auto* f:dormant_view_methods) {
+                if(!f||lowering.has_function_entry(f)) {
+                    strict->findings.push_back({"CXN0001","dormant view has a lowered entry",path,0,0,true});
+                    return strict_result(invocation,*strict);
+                }
+                ++strict->absent_view_methods;
+            }
+            std::size_t termination_uses=0;
             if(strict)for(const auto* f:unused_terminators) {
-                if(!f||lowering.existing_function_symbol(f)!=lowir::kNoId) {
+                if(!f||lowering.has_function_entry(f)) {
                     strict->findings.push_back({"CXN0001","unused termination hook has a lowered symbol",path,0,0,true});
                     return strict_result(invocation,*strict);
                 }
                 ++strict->absent_terminators;
+                termination_uses+=f->odr_use_observations;
+            }
+            if(strict&&termination_uses!=strict->dormant_view_failure_calls) {
+                strict->findings.push_back({"CXN0001","termination hook gained a late demand",path,0,0,true});
+                return strict_result(invocation,*strict);
             }
             if(strict)for(const auto* f:inline_owners) {
-                if(!f||lowering.existing_function_symbol(f)!=lowir::kNoId) {
+                if(!f||lowering.has_function_entry(f)) {
                     strict->findings.push_back({"CXN0001","inline storage body has a lowered symbol",path,0,0,true});
                     return strict_result(invocation,*strict);
                 }

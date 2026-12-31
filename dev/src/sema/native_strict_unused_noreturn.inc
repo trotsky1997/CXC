@@ -26,7 +26,7 @@
            f->allocation!=AllocationRole::None||graph_.asm_label(f)||graph_.symbol_attributes(f)||
            graph_.object_alias_index.find(f)!=PointerMap::kMissing)return false;
         if(f->body||f->defined||f->defaulted||f->deleted||f->definition_demanded||
-           f->odr_use_observations||f->last_demand||f->demands||f->contracts||f->default_arguments||
+           f->odr_use_observations==UINT8_MAX||f->last_demand||f->demands||f->contracts||f->default_arguments||
            f->constraint_predicate||f->noexcept_pending||!f->type||!checked_type(f->type))return false;
         const auto* t=f->type->canonical;
         const auto& suffix=d->suffixes[0];
@@ -43,5 +43,41 @@
            !unused_terminators_.insert(f).second)return false;
         ++out_.lookup_identity_checks;
         out_.unused_terminators.push_back(f);
+        return true;
+    }
+    // Enroll an edge only after the view body checker has established
+    // its actual call target. No non-call use or second caller is implied.
+    std::unordered_map<const FunctionEntity*,const FunctionEntity*> terminator_edges_;
+    bool allow_dormant_terminator(const FunctionEntity* target,const FunctionEntity* caller) {
+        if(!caller||!target||!unused_terminators_.contains(target)||!caller->member||
+           !caller->defined||caller->is_static||caller->used||caller->is_virtual||
+           caller->deleted||caller->explicit_instantiation||caller->explicit_specialization||
+           caller->c_linkage||!caller->body||!caller->body->body||!explicit_abi_supported(caller))
+            return false;
+        const auto [it,added]=terminator_edges_.emplace(caller,target);
+        return added||it->second==target;
+    }
+    bool audit_terminators() {
+        if(unused_terminators_.empty())return terminator_edges_.empty();
+        const auto* uses=analyzer_.native_function_uses();
+        if(!uses||uses->size()>budget_||out_.dormant_view_methods.size()>4096)return false;
+        budget_-=uses->size();
+        std::unordered_set<const FunctionEntity*> methods,observed;
+        for(const auto* f:out_.dormant_view_methods)
+            if(!f||!step(UINT32_MAX)||!methods.insert(f).second)return false;
+        std::unordered_map<const FunctionEntity*,unsigned> counts;
+        for(const auto& edge:*uses) {
+            if(!unused_terminators_.contains(edge.target))continue;
+            const auto it=terminator_edges_.find(edge.caller);
+            if(!edge.call||!edge.caller||it==terminator_edges_.end()||it->second!=edge.target||
+               !methods.contains(edge.caller))return false;
+            observed.insert(edge.caller);
+            ++counts[edge.target];
+            ++out_.dormant_view_failure_calls;
+        }
+        if(observed.size()!=terminator_edges_.size())return false;
+        for(const auto* f:unused_terminators_)
+            if(!step(UINT32_MAX)||f->odr_use_observations!=counts[f]||f->odr_use_observations==UINT8_MAX)
+                return false;
         return true;
     }

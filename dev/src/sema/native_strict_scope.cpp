@@ -3830,6 +3830,8 @@ public:
         for(const auto& tls:out_.checked_tls)if(!tls.reads&&!tls.writes)
             unknown(UINT32_MAX,"private TLS declaration lacks a direct checked access");
         check_inert_demands();
+        if(!audit_terminators())
+            unknown(UINT32_MAX,"termination hook demand requires an interposition and runtime proof");
         if(out_.findings.empty()&&!complete_slot())unknown(UINT32_MAX,"inline storage demand or incomplete declaration-only slot");
         if(!audit_dormant_predicates())
             unknown(UINT32_MAX,"classification predicate has external demand without a runtime proof");
