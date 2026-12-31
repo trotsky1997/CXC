@@ -25,7 +25,7 @@
         const TemplateParameterEntity* condition=nullptr;
         std::unordered_map<const ClassEntity*,unsigned> expected;
     } sequence_;
-    enum class IndexKind { Declared,Sequence,Storage,Indexed };
+    enum class IndexKind { Declared,Sequence,Storage,Indexed,Enclosed };
     bool sequence_head(const TemplateDecl& t,const TemplateHead* h,const Scope* owner,
                        unsigned type_count,bool extent,bool test,bool pack,
                        IndexKind indices=IndexKind::Declared) {

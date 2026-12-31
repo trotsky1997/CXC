@@ -107,6 +107,8 @@
     }
     std::unordered_set<const ClassEntity*> forwarded_shapes_;
     bool shape_instance(const SpecializationKey& key,const Entity* entity) {
+        if(!extent_checks_.empty()&&extent_checks_.contains(key.primary))
+            return extent_variable(key,entity);
         if(shape_value_demand(key.primary))return key.primary==concepts_.accepts?
             callable_formation(key,entity):comparison_variable(key,entity);
         if(shape_value_demand(entity)||
@@ -115,6 +117,8 @@
         const auto* f=c?c->templ:nullptr;
         const auto* primary=key.primary->kind==EntityKind::Class?static_cast<const ClassEntity*>(key.primary):nullptr;
         if(extent_access_selected(key.primary)||extent_access_selected(entity))return false;
+        if(f&&extent_returns_.contains(primary)&&!record_formations_.contains(c))
+            return extent_result(key,c,primary);
         if(extent_projections_.contains(primary)||(f&&extent_projections_.contains(f->pattern)))return false;
         if(!extent_bases_.empty()&&f&&extent_bases_.contains(f->specialization_location))
             return extent_base_instance(key,c,primary);

@@ -7,7 +7,10 @@
         bool cv,rvalue;
     };
     std::unordered_map<const FunctionEntity*,ExtentAccess> extent_accesses_;
+#include "sema/native_strict_extent_conversion.inc"
     bool extent_access_demand(const FunctionEntity* f) const {
+        if(f&&!extent_conversions_.empty()&&(extent_conversions_.contains(f)||
+           extent_conversions_.contains(f->primary)||extent_conversions_.contains(PatternOf(f))))return true;
         return f&&!extent_accesses_.empty()&&(extent_accesses_.contains(f)||
             extent_accesses_.contains(f->primary)||extent_accesses_.contains(PatternOf(f)));
     }

@@ -21,6 +21,10 @@
     }
     bool extent_projection_complete() {
         if(!extent_bases_.empty())return false;
+        if(!extent_returns_.empty()||!extent_checks_.empty())return false;
+        for(const auto& [f,x]:extent_conversions_)
+            if(!step(UINT32_MAX)||definitions_.contains(f)||template_patterns_.contains(f)||
+               !extent_readers_.contains(x.record))return false;
         for(const auto& [f,access]:extent_accesses_)
             if(!step(UINT32_MAX)||definitions_.contains(f)||template_patterns_.contains(f)||
                !extent_readers_.contains(access.record))return false;

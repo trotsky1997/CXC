@@ -3,6 +3,11 @@
 // provider is fixed by sequence_declaration, never by its spelling.
     bool sequence_index_type(const Name* n,const Scope* lexical,const Scope* owner,unsigned limit,
                              const Type* t,IndexKind indices) {
+        if(indices==IndexKind::Enclosed) {
+            if(!owner||owner->parent!=sequence_.owner)return false;
+            owner=sequence_.owner;
+            indices=IndexKind::Sequence;
+        }
         if(!plain_name(n)||!wide_unsigned(t)||t->cv||
            (indices==IndexKind::Sequence&&!same_type(t,sequence_.size)))return false;
         if(!n->qualified())return sequence_size(n,t,lexical,owner);

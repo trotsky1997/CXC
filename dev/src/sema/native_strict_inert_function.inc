@@ -20,11 +20,16 @@
            f->internal_linkage||f->c_linkage||f->builtin!=BuiltinFunction::None||!explicit_abi_supported(f)||
            f->owner!=owner||!f->name||b->name!=f->name||b->kind!=BindingKind::Function||
            b->declared_in!=owner||b->introduced_by_using||b->hidden||b->invisible||!same_type(b->type,f->type))return false;
+        const bool conversion=f&&sequence_.phase==Sequence::Complete&&!extent_readers_.empty()&&
+            f->type&&f->type->element==analyzer_.auto_placeholder()&&
+            f->type->param_count&&f->type->params&&f->type->params[0]&&reference(f->type->params[0])&&
+            f->type->params[0]->element&&f->type->params[0]->element->kind==TypeKind::Array;
         const auto* h=HeadOf(f);
         const auto* scope=f->template_parameters;
-        if(!h||h->count!=t.parameters->parameters.size||h->trailing_pack!=h->count||!h->parameters||f->templ->trailing_result||
+        if(!h||h->count!=t.parameters->parameters.size||(!conversion&&h->trailing_pack!=h->count)||!h->parameters||f->templ->trailing_result||
            f->templ->definition_type||!scope||scope->parent!=owner||!f->scope||
            f->scope->kind!=ScopeKind::Function||f->scope->entity!=f||f->scope->parent!=scope)return false;
+        if(conversion)return extent_conversion(t,d,f,h);
         if(h->count==3)return !extent_readers_.empty()&&extent_access(t,d,f,h);
         if(extent)return extent_comparison(t,d,f,h);
         if(h->count==2&&t.parameters->parameters[0]&&
