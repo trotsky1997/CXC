@@ -778,6 +778,11 @@ ExprFacts* Analyzer::binding_expression(
 			type = types_.qualified(type, type->cv | kConst);
 		ExprFacts* facts = new_facts(expr, type, ValueCategory::LValue);
 		facts->entity = variable;
+        if(native_use_observer_&&variable->c_linkage&&variable->owner&&
+           variable->owner->kind==ScopeKind::Namespace) {
+            if(native_objects_.size()>=(1u<<18))native_object_overflow_=true;
+            else native_objects_.push_back({variable,&expr});
+        }
 		// A structured binding of a bit-field member designates the
 		// bit-field (C++17's 11.5p4).
 		const BindingEntity* alias = BindingAlias(variable);

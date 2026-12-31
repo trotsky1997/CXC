@@ -1357,8 +1357,15 @@ def checked_unused_terminators(s):
     return (not keys or (keys==set(fields) and "emptyTranslationUnit" not in s and
             all(type(s[k]) is int for k in fields) and 0<s[fields[0]]==s[fields[1]]<=1<<18))
 
+def checked_borrowed_table(s):
+    fields={"borrowedTableAbsent","borrowedLookupAbsent","borrowedTableUses"}
+    keys={k for k in s if k.startswith(("borrowedTable","borrowedLookup"))}
+    return (not keys or (keys==fields and "emptyTranslationUnit" not in s and
+            s["borrowedTableAbsent"] is True and s["borrowedLookupAbsent"] is True and
+            type(s["borrowedTableUses"]) is int and s["borrowedTableUses"]==2))
+
 def checked_evidence(policy,s,diag,dep,source,obj):
-    if not checked_inline_storage(s) or not checked_unused_terminators(s):
+    if not checked_inline_storage(s) or not checked_unused_terminators(s) or not checked_borrowed_table(s):
         return False
     if (policy["schema"]!="cxc.native.safety.v1" or policy["backend"]!="native" or
             policy["frontend"]!="CXCfronted" or policy["scope"]!="native-runtime-scope-v1" or

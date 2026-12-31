@@ -263,6 +263,8 @@ struct NativeStrictReport {
     std::size_t sdk_inert_opaque_alias_checks=0,sdk_inert_opaque_forward_checks=0,sdk_inert_opaque_demand_checks=0;
     std::size_t enum_bitwise_declaration_checks=0;
     std::size_t byte_bridge_declaration_checks=0,byte_service_class_checks=0,byte_service_declaration_checks=0;
+    bool borrowed_table_absent=false;
+    std::size_t borrowed_table_uses=0;
     std::size_t unused_terminators=0,absent_terminators=0;
     std::size_t inline_owner_functions=0,inline_owner_absent=0,inline_owner_classes=0;
     std::size_t inline_owner_instances=0,inline_owner_calls=0;
@@ -451,6 +453,7 @@ struct NativeStrictReport {
         initialized_functions == functions &&
         ((!dormant_search_functions&&!dormant_search_edges&&!dormant_search_not_lowered)||
          (!empty_translation_unit&&dormant_search_functions==8&&dormant_search_edges==5&&dormant_search_not_lowered==8)) &&
+        (borrowed_table_absent?(!empty_translation_unit&&borrowed_table_uses==2):!borrowed_table_uses)&&
         unused_terminators==absent_terminators&&(!empty_translation_unit||!unused_terminators)&&
         inline_owner_absent==inline_owner_functions&&
         ((!inline_owner_functions&&!inline_owner_classes&&!inline_owner_calls&&!inline_owner_instances)||
@@ -671,6 +674,8 @@ struct NativeStrictReport {
             out << ",\"unsupported\":" << (d.unsupported?"true":"false") << "}\n";
         }
         out << "{\"kind\":\"summary\",\"functions\":" << functions;
+        if(borrowed_table_absent)out
+            << ",\"borrowedTableAbsent\":true,\"borrowedLookupAbsent\":true,\"borrowedTableUses\":" << borrowed_table_uses;
         if(unused_terminators)out
             << ",\"unusedNoreturnDeclarations\":" << unused_terminators
             << ",\"unusedNoreturnAbsent\":" << absent_terminators;

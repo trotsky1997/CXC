@@ -69,6 +69,16 @@ public:
         bool call;
     };
     void observe_native_uses() { native_use_observer_=true; }
+    // Keep the identities of external C object designations. An
+    // unevaluated or deferred use not inside the recorded expression
+    // tree cannot be evidence that a runtime access is safe.
+    struct NativeObjectUse {
+        const VariableEntity* variable;
+        const syntax::Expr* expression;
+    };
+    const std::vector<NativeObjectUse>* native_object_uses() const {
+        return native_use_observer_&&!native_object_overflow_?&native_objects_:nullptr;
+    }
     const std::vector<NativeFunctionUse>* native_function_uses() const {
         return native_use_observer_&&!native_use_overflow_?&native_uses_:nullptr;
     }
@@ -279,6 +289,8 @@ public:
 private:
     bool native_use_observer_=false,native_use_overflow_=false;
     std::vector<NativeFunctionUse> native_uses_;
+    bool native_object_overflow_=false;
+    std::vector<NativeObjectUse> native_objects_;
     PointerMap native_import_entities_,native_import_names_;
     std::vector<NativeModuleImportCall>* native_import_calls_=nullptr;
     void predeclare_native_imports(const std::vector<NativeModuleImportSpec>&,

@@ -1367,6 +1367,7 @@ class Check {
 #include "sema/native_strict_static_services.inc"
 #include "sema/native_strict_code_units.inc"
 #include "sema/native_strict_dormant_search.inc"
+#include "sema/native_strict_dormant_table.inc"
 #include "sema/native_strict_dormant_text.inc"
 #include "sema/native_strict_dormant_predicates.inc"
 #include "sema/native_strict_inline_owner.inc"
@@ -3333,7 +3334,8 @@ class Check {
                 }
                 if(byte_bridge(f,entity)||enum_bit_operation(f,entity,item.lexical)||
                    dormant_search(f,entity,item.lexical)||dormant_text(f,entity,item.lexical)||
-                   dormant_predicate(f,entity,item.lexical)||dormant_new(f,entity,item.lexical))break;
+                   dormant_predicate(f,entity,item.lexical)||table_lookup(f,entity,item.lexical)||
+                   dormant_new(f,entity,item.lexical))break;
                 if(entity && entity->is_consteval) {register_immediate(f,entity);break;}
                 if(!entity || !entity->defined || entity->member || entity->templated || !f.body.body ||
                     f.body.try_block || f.body.ctor_initializer || !binding_identity(f.declared) || !entity->type ||
@@ -3375,6 +3377,7 @@ class Check {
                         tls_declaration(i.declared,i.initializer,d->location);
                     else if(i.initializer || !function(i.declared)) {
                         if(!tag_variable(s,item.lexical)&&!namespace_constant(s,i,item.lexical)&&!private_mask(s,i)&&
+                           !table_declaration(s,i,item.lexical)&&
                            !expected_provider_layout_declaration(s,i,item.lexical))
                             unknown(d->location,"global object outside native scalar scope");
                     }
@@ -3719,6 +3722,8 @@ public:
         }
         prepare_grouped_provider_runtime();
         prepare_grouped_caller_runtime();
+        if(!audit_table())
+            unknown(UINT32_MAX,"external table access has no closed dormant lookup proof");
         if(!prepare_inline_closure())
             unknown(UINT32_MAX,"inline storage has an external, unbounded or unresolved demand");
         prepare_integral_graph();

@@ -2708,6 +2708,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             }
             sema::NativeAllocationSourceIdentity provisional_source;
             std::vector<const sema::FunctionEntity*> checked_functions,checked_static_members;
+            const sema::VariableEntity* borrowed_table=nullptr;
+            const sema::FunctionEntity* borrowed_lookup=nullptr;
             std::vector<const sema::FunctionEntity*> unused_terminators;
             std::vector<const sema::FunctionEntity*> inline_owners;
             std::vector<const sema::FunctionEntity*> dormant_predicates;
@@ -3286,6 +3288,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 for(const auto& c:integral_plan.operations)selected_integer_candidates.insert(c.expression);
                 pair_calls=std::move(result.pair_calls);
                 checked_static_members=std::move(result.checked_static_members);
+                borrowed_table=result.borrowed_table;
+                borrowed_lookup=result.borrowed_lookup;
+                strict->borrowed_table_uses+=result.borrowed_table_uses;
                 unused_terminators=std::move(result.unused_terminators);
                 strict->unused_terminators+=unused_terminators.size();
                 inline_owners=std::move(result.inline_owner_functions);
@@ -3454,6 +3459,15 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             lowering_phase.finish();
             if(isolated&&lowering.existing_function_symbol(isolated)!=lowir::kNoId)
                 invocation.recheck->proof.reject("lowered-symbol");
+            if(strict&&(borrowed_table||borrowed_lookup)) {
+                if(!borrowed_table||!borrowed_lookup||
+                   lowering.existing_function_symbol(borrowed_lookup)!=lowir::kNoId||
+                   lowering.existing_variable_symbol(borrowed_table)!=lowir::kNoId) {
+                    strict->findings.push_back({"CXN0001","borrowed table or lookup reached lowering",path,0,0,true});
+                    return strict_result(invocation,*strict);
+                }
+                strict->borrowed_table_absent=true;
+            }
             if(strict)for(const auto* f:unused_terminators) {
                 if(!f||lowering.existing_function_symbol(f)!=lowir::kNoId) {
                     strict->findings.push_back({"CXN0001","unused termination hook has a lowered symbol",path,0,0,true});

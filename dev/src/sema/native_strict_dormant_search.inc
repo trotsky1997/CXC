@@ -3,7 +3,7 @@
 // at execution; proving a cursor's syntactic origin and its stop conditions
 // does not prove that precondition. Demand and lowering must both be absent
 // outside this closed, typed family. Never enter it in definitions_.
-    enum class SearchType { None, Read, Mutable, Char, Int, Byte, ByteLocal, Bool, Null };
+    enum class SearchType { None, Read, Mutable, Char, Int, Byte, ByteLocal, Bool, Null, Count, Table, PlainChar };
     enum class SearchKind { First, Last, Any, Sequence };
     struct SearchFamily {
         const Scope* owner=nullptr;
@@ -13,6 +13,9 @@
 
     bool search_type(const Type* t,SearchType role) {
         if(!checked_type(t)||t->dependence==2||t->target!=target_model::Target::Linux)return false;
+        if(role==SearchType::Table)
+            return t->kind==TypeKind::Pointer&&!t->cv&&search_type(t->element,SearchType::Mutable);
+        if(role==SearchType::Count)return wide_unsigned(t)&&!t->cv;
         if(role==SearchType::Read||role==SearchType::Mutable)
             return t->kind==TypeKind::Pointer&&!t->cv&&checked_type(t->element)&&
                 t->element->kind==TypeKind::Fundamental&&t->element->fundamental==FundamentalType::Char&&
@@ -21,7 +24,7 @@
             return false;
         const auto k=t->fundamental;
         switch(role) {
-        case SearchType::Char:return k==FundamentalType::Char;
+        case SearchType::Char:case SearchType::PlainChar:return k==FundamentalType::Char;
         case SearchType::Int:return k==FundamentalType::Int;
         case SearchType::Byte:case SearchType::ByteLocal:return k==FundamentalType::UnsignedChar;
         case SearchType::Bool:return k==FundamentalType::Bool;
@@ -33,19 +36,19 @@
     // conversions, reference binding, hidden temporaries and cv changes
     // except for the initial qualification of the wrapper's first argument.
     bool search_value(const Expr* e,ExprKind kind,SearchType from,ValueCategory category,
-                      SearchType to,bool init=false,const Entity* entity=nullptr) {
+                      SearchType to,bool init=false,const Entity* entity=nullptr,bool zero=false) {
         using T=SearchType;
         if(!e||e->kind!=kind||!step(e->location))return false;
         const auto* x=e->facts;
         if(!x||x->category!=category||x->entity!=entity||!search_type(x->type,from)||
-           x->flags!=(kind==ExprKind::Call?kDirectCall:0))return false;
+           x->flags!=(kind==ExprKind::Call?kDirectCall:zero?kNullLiteral:0))return false;
         const auto* c=x->conversion;
         if(to==T::None)return !c;
         const bool qualification=from==T::Mutable&&to==T::Read;
         const auto second=from==T::Null?ValueConversion::NullPointer:
-            from==T::Read&&to==T::Bool?ValueConversion::PointerBoolean:
+            (from==T::Read||from==T::Mutable||from==T::Table)&&to==T::Bool?ValueConversion::PointerBoolean:
             from==T::Char&&to==T::Bool?ValueConversion::Boolean:
-            to==T::Byte?ValueConversion::IntegralConversion:
+            to==T::Byte||(from==T::Int&&to==T::Count)?ValueConversion::IntegralConversion:
             to==T::Int&&from!=T::Int?ValueConversion::IntegralPromotion:ValueConversion::None;
         return c&&c->form==ConversionForm::Standard&&!c->constructor&&!c->argument&&!c->after&&
             !c->implicit_object&&!c->initializer_list&&!c->array_list&&!c->ambiguous&&
