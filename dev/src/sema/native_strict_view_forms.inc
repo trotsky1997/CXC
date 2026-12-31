@@ -135,7 +135,8 @@
         return true;
     }
     bool view_instance(const SpecializationKey& key,const Entity* e,bool opaque_source) {
-        if(!writer_instance(key,e)||!decimal_instance(key,e)||!expansion_instance(key,e))return false;
+        if(!writer_instance(key,e)||!decimal_instance(key,e)||!expansion_instance(key,e)||
+           !rounding_instance(key,e))return false;
         if(!views_.primary||(key.primary!=views_.primary&&e!=views_.dependent))return unit_instance(key,e,opaque_source);
         if(opaque_source)return false;
         if(!e||e->kind!=EntityKind::Class)return false;

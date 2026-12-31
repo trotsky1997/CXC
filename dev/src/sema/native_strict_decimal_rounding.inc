@@ -4,6 +4,7 @@
     struct Rounding {
         const ClassEntity* binary=nullptr;
         const FunctionEntity* compare=nullptr;
+        const ClassEntity* sample=nullptr;
         const FunctionEntity* shortest=nullptr;
         const FunctionEntity* length=nullptr;
         const EnumEntity* style=nullptr;
@@ -88,5 +89,265 @@
         if(count!=expected||roots!=expected||f->odr_use_observations!=expected||
            bool(f->demand_node)!=bool(expected))return false;
         out_.dormant_decimal_methods.push_back(f);
+        return true;
+    }
+    bool rounding_ref(ExpansionFrame& env,const Binding* b,const Type* t,
+                      const ParameterDeclaration* a,bool sample) {
+        using K=TokenKind;
+        if(!a||a->specifiers.size!=2||!search_word(a->specifiers[0],K::KW_CONST)||
+           a->specifiers[1].kind!=DeclSpecKind::Name||
+           !cast_reference_declarator(a->declarator,K::OP_AMP,false,false)||
+           !expected_param_name(a->declarator->name,b->name)||t->kind!=TypeKind::LValueReference||t->cv||
+           !t->element||t->element->cv!=kConst||!checked_type(t->element))return false;
+        const auto* c=ClassOf(t->element);
+        const auto* n=a->specifiers[1].name;
+        if(!n||n->components.size!=1||n->global||n->typename_keyword||n->dependent_qualifier||
+           !invoke_component(n->last(),1)||n->last().identifier!=decimal_.primary->name||
+           !element_lookup(env.f->scope,decimal_.primary->owner,decimal_.primary->name,n->location)||
+           !decimal_metadata(c)||!decimal_form(c))return false;
+        const auto& arg=n->last().arguments[0];
+        const auto* value=c->templ->arguments[0];
+        if(sample) {
+            if(arg.pack||arg.type||!expected_literal(arg.expression,"21")||c->templ->dependent||value->bound!=21||
+               (rounding_.sample&&c!=rounding_.sample))return false;
+            rounding_.sample=c;
+            env.sample=c;
+        }else {
+            if(!sequence_value(arg,env.capacity,false))return false;
+            if(env.concrete()) {
+                if(c->templ->dependent||value->bound!=env.bound||!same_type(c->type,decimal_.aliases[env.index]->type))
+                    return false;
+            }else if(!c->templ->dependent||!value_parameter_identity(value,HeadOf(env.f)->parameters[0]))return false;
+            env.buffer=c;
+        }
+        env.slot[unsigned(sample?Part::Sample:Part::Output)]=b->entity;
+        return true;
+    }
+    bool rounding_compare(ExpansionFrame& env) {
+        using K=TokenKind;using P=Part;
+        const auto& body=env.f->body->body->items;
+        const auto* point=expansion_if(env,body[0],{K::OP_NE,P::SamplePoint,P::Point});
+        if(!point||!expansion_expr(env,inert_return(point->then_branch),{K::OP_MINUS,P::SamplePoint,P::Point})||
+           !body[1]||body[1]->kind!=StmtKind::For)return false;
+        const auto& loop=static_cast<const ForStmt&>(*body[1]);
+        if(loop.init_expression||!loop.condition||loop.condition->declaration||
+           !expansion_local(env,loop.init_declaration,P::Forward,{"0"})||
+           !expansion_expr(env,loop.condition->expression,{K::OP_LAND,K::OP_LT,P::Forward,P::SampleCount,
+                           K::OP_LT,P::Forward,P::Count})||
+           !expansion_expr(env,loop.iteration,{P::PreInc,P::Forward}))return false;
+        const auto* different=expansion_if(env,loop.body,
+            {K::OP_NE,P::Index,P::SampleText,P::Forward,P::Index,P::Text,P::Forward});
+        return different&&expansion_expr(env,inert_return(different->then_branch),
+            {K::OP_MINUS,P::Index,P::SampleText,P::Forward,P::Index,P::Text,P::Forward})&&
+            expansion_expr(env,inert_return(body[2]),{K::OP_MINUS,P::SampleCount,P::Count});
+    }
+    // The not-yet-analyzed primary must not silently redirect a lookup
+    // into a nested block. All named roles in these two algorithms have
+    // distinct identifiers. Only the digit fields may reuse local names.
+    bool rounding_bindings(const ExpansionFrame& env) {
+        for(unsigned i=0;i<unsigned(Part::Slots);++i) {
+            const auto* x=env.slot[i];
+            if(!x)continue;
+            if(!x->name||x->name==env.capacity||x->name==decimal_.primary->name||
+               x->name==expansion_.primary->name||x->name==env.f->name||
+               (rounding_.compare&&x->name==rounding_.compare->name))return false;
+            for(unsigned j=0;j<i;++j)if(env.slot[j]&&x->name==env.slot[j]->name)return false;
+        }
+        return env.capacity!=expansion_.primary->name&&env.capacity!=decimal_.primary->name&&
+            (!rounding_.compare||env.capacity!=rounding_.compare->name);
+    }
+    bool rounding_body(ExpansionFrame& env,bool shortest) {
+        const unsigned count=shortest?5:2;
+        const auto* f=env.f;
+        const auto* t=f->type;
+        const auto* args=f->parameters;
+        if(!decimal_signature(f,shortest?9:3)||!checked_type(t)||t->kind!=TypeKind::Function||t->cv||t->function_cv||
+           t->variadic||!checked_type(t->element)||!int32(t->element)||t->element->cv||
+           t->param_count!=count||!t->params||!args||args->ellipsis||args->parameters.size!=count||
+           args->has_defaults||f->default_arguments)return false;
+        const auto* b=f->scope->bindings;
+        for(unsigned i=0;i<count;++i) {
+            const auto* a=args->parameters[i];
+            if(!a||!b||!b->name||a->explicit_object||a->default_argument||b->name==env.capacity||
+               !checked_type(t->params[i])||!exchange_parameter(f->scope,b,b->name,t->params[i])||
+               ((!shortest||i==0)?!rounding_ref(env,b,t->params[i],a,!shortest&&i==0):
+                 !rounding_scalar(env,b,a,i)))return false;
+            b=b->next;
+        }
+        return !b&&(shortest?rounding_shortest(env):rounding_compare(env))&&rounding_bindings(env);
+    }
+    bool rounding_template(const TemplateDecl& t,const Scope* owner) {
+        if(!expansion_.primary||expansion_.primary->owner!=owner||rounding_.shortest||
+           !t.parameters||t.parameters->parameters.size!=1||TemplateConstraint(t)||
+           !t.declaration||t.declaration->kind!=DeclKind::Function)return false;
+        const auto& d=static_cast<const FunctionDecl&>(*t.declaration);
+        const auto* f=function(d.declared);
+        if(!expansion_header(d,f,owner,TokenKind::KW_INT)||!f->templated||!f->templ||f->templ->trailing_result||
+           f->templ->definition_type||!f->template_parameters||f->scope->parent!=f->template_parameters||
+           f->demands||f->last_demand)return false;
+        const auto* h=HeadOf(f);
+        const ConstraintPredicate* pred=nullptr;
+        if(!sequence_head(t,h,owner,0,true,false,false)||!same_type(h->parameters[0]->value_type,decimal_.size)||
+           !NativeStrictTemplateAudit::constraint(analyzer_,f,pred)||pred)return false;
+        ExpansionFrame env{};
+        env.f=f;
+        env.capacity=h->parameters[0]->name;
+        if(!rounding_body(env,rounding_.compare!=nullptr))return false;
+        if(rounding_.compare)rounding_.shortest=f;
+        else rounding_.compare=f;
+        ++out_.lookup_identity_checks;
+        return true;
+    }
+    // Primary templates alone do not authorize a specialization.
+    bool rounding_instance(const SpecializationKey& key,const Entity*) {
+        return key.primary!=rounding_.compare&&key.primary!=rounding_.shortest;
+    }
+    const InitDeclarator* rounding_local(ExpansionFrame& env,const Stmt* s,Part local,unsigned second=0) {
+        using P=Part;
+        const auto* decl=slot_declaration(s);
+        if(!decl||decl->kind!=DeclKind::Simple||env.get(local))return nullptr;
+        const auto& d=static_cast<const SimpleDecl&>(*decl);
+        const bool pair=local==P::Lower||local==P::Upper;
+        const bool object=pair||local==P::Sample;
+        const bool word=local==P::Shift||local==P::High;
+        if(d.attributes||d.decomposition||d.declarators.size!=1u+pair||second>pair||
+           d.specifiers.size!=1u+word||(word&&!search_word(d.specifiers[0],TokenKind::KW_CONST)))return nullptr;
+        const auto& x=d.declarators[second];
+        const auto* b=x.declared;
+        const auto* scope=b?b->declared_in:nullptr;
+        const auto* slot=scope&&b->name?graph_.names.find(scope,b->name):nullptr;
+        if(!scope||!slot||slot->value!=b||slot->type||scope->kind!=ScopeKind::Block||scope->directives||
+           !enclosing_scope(env.f->scope,scope)||b->kind!=BindingKind::Variable||!b->entity||
+           b->entity->kind!=EntityKind::Variable||b->entity->owner!=scope||b->entity->name!=b->name||
+           !automatic(b->entity)||!same_type(b->type,b->entity->type)||!checked_type(b->type)||
+           !probe_name(x.declarator,b,scope,false))return nullptr;
+        const auto* v=static_cast<const VariableEntity*>(b->entity);
+        const auto* a=x.initializer;
+        const auto& spec=d.specifiers[word?1:0];
+        if(v->alignment_request||v->is_constexpr||v->constructor||v->asm_gpr||graph_.asm_label(v)||
+           graph_.symbol_attributes(v)||b->type->cv!=unsigned(word?kConst:0))return nullptr;
+        if(object) {
+            if(spec.kind!=DeclSpecKind::Name)return nullptr;
+            const auto* n=spec.name;
+            const auto* c=ClassOf(b->type);
+            if(a||!n||n->components.size!=1||n->global||n->typename_keyword||
+               n->dependent_qualifier||!invoke_component(n->last(),1)||n->last().identifier!=decimal_.primary->name||
+               !element_lookup(scope,decimal_.primary->owner,decimal_.primary->name,n->location)||
+               !c||c!=(pair?env.buffer:rounding_.sample)||!same_type(c->type,b->type))return nullptr;
+            const auto& arg=n->last().arguments[0];
+            if((pair?!sequence_value(arg,env.capacity):arg.pack||arg.type||!expected_literal(arg.expression,"21"))||
+               (!second&&!decimal_form(c)))return nullptr;
+            if(!pair)env.sample=c;
+        }else {
+            if(!a||a->kind!=InitializerKind::Assign||!a->expression||!a->arguments.empty()||a->array_copy)return nullptr;
+            if(word) {
+                const bool wide=local==P::Shift;
+                if(!view_named(spec,wide?expansion_.wide_name:expansion_.word_name)||
+                   !same_type(b->type->unqualified,wide?expansion_.wide:expansion_.word))return nullptr;
+            }else if(!search_word(spec,local==P::Inside?TokenKind::KW_INT:TokenKind::KW_BOOL)||
+                     !search_type(b->type,local==P::Inside?SearchType::Int:SearchType::Bool))return nullptr;
+        }
+        env.slot[unsigned(local)]=v;
+        return &x;
+    }
+    bool rounding_method(const ExpansionFrame& env,const Expr* e,bool cut) {
+        using P=Part;
+        const auto* call=writer_call(e,cut?2:1,nullptr);
+        if(!call||call->callee->kind!=ExprKind::Member)return false;
+        const auto& m=static_cast<const MemberExpr&>(*call->callee);
+        const auto* p=decimal_.methods[cut?2:1];
+        return p&&expected_param_name(m.member,p->name)&&m.op==TokenKind::OP_DOT&&
+            writer_id(m.base,env.get(cut?P::Sample:P::Output),false)&&
+            expansion_expr(env,call->arguments[0],{P::Forward})&&
+            (!cut||expansion_expr(env,call->arguments[1],{P::Raised}));
+    }
+    const CallExpr* rounding_call(const ExpansionFrame& env,const Expr* e,const FunctionEntity* pattern,unsigned count) {
+        const auto* call=writer_call(e,count,nullptr);
+        return call&&pattern&&unqualified_id(call->callee,pattern->name)&&
+            element_lookup(env.f->scope,pattern->owner,pattern->name,call->location)?call:nullptr;
+    }
+    bool rounding_midpoint(const ExpansionFrame& env,const Stmt* s,bool upper) {
+        using K=TokenKind;using P=Part;
+        const auto* call=rounding_call(env,bit_stmt(s),expansion_.primary,4);
+        if(!call)return false;
+        const auto& a=call->arguments;
+        return expansion_expr(env,a[0],{upper?P::Upper:P::Lower})&&
+            expansion_expr(env,a[2],{K::OP_MINUS,P::Exponent,"2"})&&
+            (upper?(expansion_expr(env,a[1],{K::OP_PLUS,P::Shift,"2"})&&expansion_expr(env,a[3],{P::High})):
+                   (expansion_expr(env,a[1],{K::OP_MINUS,P::Shift,P::Select,P::Close,"1","2"})&&
+                    expansion_expr(env,a[3],{K::OP_MINUS,P::High,K::OP_EQ,P::Shift,"0"})));
+    }
+    bool rounding_interval(const ExpansionFrame& env,const Expr* e) {
+        using P=Part;
+        if(!expansion_value(e,false)||e->kind!=ExprKind::Conditional)return false;
+        const auto& q=static_cast<const ConditionalExpr&>(*e);
+        if(!expansion_expr(env,q.condition,{P::Raised})||!expansion_value(q.then_expr,false)||
+           q.then_expr->kind!=ExprKind::Unary)return false;
+        const auto& neg=static_cast<const UnaryExpr&>(*q.then_expr);
+        if(neg.alternative||neg.op!=TokenKind::OP_MINUS)return false;
+        const auto* high=rounding_call(env,neg.operand,rounding_.compare,2);
+        const auto* low=rounding_call(env,q.else_expr,rounding_.compare,2);
+        return high&&low&&expansion_expr(env,high->arguments[0],{P::Sample})&&
+            expansion_expr(env,low->arguments[0],{P::Sample})&&
+            expansion_expr(env,high->arguments[1],{P::Upper})&&expansion_expr(env,low->arguments[1],{P::Lower});
+    }
+    const ForStmt* rounding_loop(ExpansionFrame& env,const Stmt* s,Part index,ExpansionRule test) {
+        if(!s||s->kind!=StmtKind::For)return nullptr;
+        const auto& loop=static_cast<const ForStmt&>(*s);
+        if(loop.init_expression||!loop.condition||loop.condition->declaration||
+           !expansion_local(env,loop.init_declaration,index,{index==Part::Forward?"1":"0"})||
+           !expansion_expr(env,loop.condition->expression,test)||
+           !expansion_expr(env,loop.iteration,{Part::PreInc,index}))return nullptr;
+        return &loop;
+    }
+    bool rounding_candidates(ExpansionFrame& env,const Stmt* s) {
+        using K=TokenKind;using P=Part;
+        const auto* digits=rounding_loop(env,s,P::Forward,
+            {K::OP_LAND,K::OP_LT,P::Forward,P::Count,K::OP_LE,P::Forward,P::Limit});
+        const auto* body=digits?expansion_block(digits->body,2):nullptr;
+        const auto* up=body?rounding_local(env,(*body)[0],P::RoundUp):nullptr;
+        if(!up||!rounding_method(env,up->initializer->expression,false))return false;
+        const auto* choices=rounding_loop(env,(*body)[1],P::Alternative,{K::OP_LT,P::Alternative,"2"});
+        const auto* items=choices?expansion_block(choices->body,7):nullptr;
+        const auto* raised=items?rounding_local(env,(*items)[0],P::Raised):nullptr;
+        if(!raised||!expansion_expr(env,raised->initializer->expression,{K::OP_NE,P::RoundUp,P::ToBool,P::Alternative})||
+           !rounding_local(env,(*items)[1],P::Sample)||
+           !expansion_expr(env,bit_stmt((*items)[2]),{K::OP_ASS,P::SamplePoint,P::Point}))return false;
+        const auto* copy=rounding_loop(env,(*items)[3],P::CopyIndex,{K::OP_LT,P::CopyIndex,P::Forward});
+        if(!copy||!expansion_expr(env,bit_stmt(copy->body),
+                {K::OP_ASS,P::Index,P::SampleText,P::CopyIndex,P::Index,P::Text,P::CopyIndex})||
+           !rounding_method(env,bit_stmt((*items)[4]),true))return false;
+        const auto* inside=rounding_local(env,(*items)[5],P::Inside);
+        const auto* found=expansion_if(env,(*items)[6],
+            {K::OP_LOR,K::OP_GT,P::Inside,"0",K::OP_LAND,P::Not,P::Inside,P::Even});
+        return inside&&found&&rounding_interval(env,inside->initializer->expression)&&
+            expansion_expr(env,inert_return(found->then_branch),{P::Select,P::Raised,P::Negate,P::Forward,P::Forward});
+    }
+    bool rounding_shortest(ExpansionFrame& env) {
+        using K=TokenKind;using P=Part;
+        const auto& b=env.f->body->body->items;
+        const auto* small=expansion_if(env,b[0],{K::OP_EQ,P::Count,"1"});
+        if(!small||!expansion_expr(env,inert_return(small->then_branch),{"1"})||
+           !rounding_local(env,b[1],P::Lower)||!rounding_local(env,b[1],P::Upper,1))return false;
+        const auto* low=rounding_local(env,b[2],P::Shift);
+        const auto* high=rounding_local(env,b[3],P::High);
+        const auto* even=rounding_local(env,b[6],P::Even);
+        return low&&high&&even&&
+            expansion_expr(env,low->initializer->expression,{K::OP_LSHIFT,P::Mantissa,"2"})&&
+            expansion_expr(env,high->initializer->expression,{P::ToWord,K::OP_RSHIFT,P::Mantissa,"62"})&&
+            rounding_midpoint(env,b[4],false)&&rounding_midpoint(env,b[5],true)&&
+            expansion_expr(env,even->initializer->expression,{K::OP_EQ,K::OP_AMP,P::Mantissa,"1","0"})&&
+            rounding_candidates(env,b[7])&&expansion_expr(env,inert_return(b[8]),{P::Count});
+    }
+    bool rounding_scalar(ExpansionFrame& env,const Binding* b,const ParameterDeclaration* a,unsigned i) {
+        using K=TokenKind;using P=Part;
+        if(i<1||i>4||a->specifiers.size!=1||!probe_name(a->declarator,b,env.f->scope,false))return false;
+        const auto& spec=a->specifiers[0];
+        if(i==1) {
+            if(!view_named(spec,expansion_.wide_name)||!same_type(b->type,expansion_.wide))return false;
+        }else if(!search_word(spec,i==3?K::KW_BOOL:K::KW_INT)||
+                 !search_type(b->type,i==3?SearchType::Bool:SearchType::Int))return false;
+        const Part slots[]={P::Output,P::Mantissa,P::Exponent,P::Close,P::Limit};
+        env.slot[unsigned(slots[i])]=b->entity;
         return true;
     }

@@ -3465,6 +3465,7 @@ class Check {
                     !formatter_template(td,item.lexical)&&
                     !writer_template(td,item.lexical)&&
                     !decimal_template(td,item.lexical)&&
+                    !rounding_template(td,item.lexical)&&
                     !expansion_template(td,item.lexical)&&
                     !numeric_template(td,item.lexical)&&
                     !borrowed_range(td,item.lexical)&&

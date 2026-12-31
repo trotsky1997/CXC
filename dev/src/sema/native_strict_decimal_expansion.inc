@@ -20,13 +20,15 @@
     enum class Part {
         Output, Mantissa, Exponent, High, Shift, Radix, Limbs, Used,
         Upper, Lower, Decimals, Factor, Carry, Forward, Product,
-        Length, Reverse, Chunk, Divisor, Value, Decimal, Magnitude, Slots,
-        Capacity, Text, Count, Point, PostInc, PostDec, PreInc, Negate, Not,
-        Select, ToWord, ToWide, ToChar, Index
+        Length, Reverse, Chunk, Divisor, Value, Decimal, Magnitude, Sample, Close, Limit, Even,
+        RoundUp, Alternative, Raised, CopyIndex, Inside, Slots,
+        Capacity, Text, Count, Point, SampleText, SampleCount, SamplePoint, PostInc, PostDec, PreInc, Negate, Not,
+        Select, ToWord, ToWide, ToChar, ToBool, Index
     };
     struct ExpansionFrame {
         const FunctionEntity* f;
         const ClassEntity* buffer;
+        const ClassEntity* sample;
         const Entity* slot[unsigned(Part::Slots)]{};
         const Identifier* capacity;
         uint64_t bound;
@@ -54,13 +56,13 @@
         const auto* c=x->conversion;
         return !c||(c->form==ConversionForm::Standard&&!c->constructor&&!c->argument&&!c->after&&!c->ambiguous);
     }
-    bool expansion_field(const ExpansionFrame& env,const Expr* e,unsigned field) {
+    bool expansion_field(const ExpansionFrame& env,const Expr* e,unsigned field,bool sample=false) {
         if(!e||e->kind!=ExprKind::Member||field>=3||!decimal_.fields[field])return false;
         const auto& m=static_cast<const MemberExpr&>(*e);
-        if(m.op!=TokenKind::OP_DOT||!writer_id(m.base,env.get(Part::Output),env.concrete())||
+        if(m.op!=TokenKind::OP_DOT||!writer_id(m.base,env.get(sample?Part::Sample:Part::Output),env.concrete())||
            !expected_param_name(m.member,decimal_.fields[field]->name))return false;
         if(!env.concrete())return !e->facts;
-        const auto* layout=decimal_layout(env.buffer);
+        const auto* layout=decimal_layout(sample?env.sample:env.buffer);
         return layout&&e->facts&&e->facts->entity==layout->fields[field]&&
             e->facts->category==ValueCategory::LValue&&same_type(e->facts->type,layout->fields[field]->type);
     }
@@ -93,6 +95,8 @@
         }
         if(p==P::Text||p==P::Count||p==P::Point)
             return expansion_field(env,e,unsigned(p)-unsigned(P::Text));
+        if(p==P::SampleText||p==P::SampleCount||p==P::SamplePoint)
+            return expansion_field(env,e,unsigned(p)-unsigned(P::SampleText),true);
         if(p==P::Select) {
             if(e->kind!=ExprKind::Conditional)return false;
             const auto& q=static_cast<const ConditionalExpr&>(*e);
@@ -105,12 +109,12 @@
             return !x.extended_subscript&&x.multi_arguments.empty()&&
                 expansion_term(env,x.base,next,end)&&expansion_term(env,x.index,next,end);
         }
-        if(p==P::ToWord||p==P::ToWide||p==P::ToChar) {
+        if(p==P::ToWord||p==P::ToWide||p==P::ToChar||p==P::ToBool) {
             if(e->kind!=ExprKind::FunctionalCast)return false;
             const auto& x=static_cast<const FunctionalCastExpr&>(*e);
             if(x.compound_type||x.compound_storage||x.list()||x.arguments.size!=1||x.type.size!=1)return false;
-            if(p==P::ToChar) {
-                if(!search_word(x.type[0],K::KW_CHAR))return false;
+            if(p==P::ToChar||p==P::ToBool) {
+                if(!search_word(x.type[0],p==P::ToChar?K::KW_CHAR:K::KW_BOOL))return false;
             }else {
                 const bool narrow=p==P::ToWord;
                 if(!view_named(x.type[0],narrow?expansion_.word_name:expansion_.wide_name)||
