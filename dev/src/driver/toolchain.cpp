@@ -228,6 +228,8 @@ struct Invocation
 	bool debug_types = false;
 	bool debug_optimization = false;
 	bool stats = false;
+    bool header_stats=false;
+    cxc::support::HeaderPhases* header_phases=nullptr;
 	bool strict_aliasing = true;
 	bool zero_automatic_variables = false;
 	// --stats-functions: the object back end's per-function census
@@ -1121,6 +1123,8 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
 			continue;
 		else if (arg == "--stats")
 			invocation.stats = true;
+        else if(arg=="--stats-header")
+            invocation.header_stats=true;
 		else if (arg == "--stats-functions")
 			invocation.function_census = true;
 		else if (starts_with(arg, "-g"))
@@ -2023,6 +2027,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
         // the existing semantic target and builtin declaration contract remains.
         std::unique_ptr<PreprocessorOptions> projected;
         if(cpp2){projected=std::make_unique<PreprocessorOptions>(options);projected->command_line.clear();projected->host_predefines.clear();}
+        auto* phases=invocation.header_phases;
+        cxc::support::ScopedPhase parsing(phases?&phases->frontend:nullptr);
         syntax::SyntaxUnit unit(cpp2?*projected:options,path,false,invocation.dependency_facts_result,
                                 cpp2?&cpp2_stream:nullptr,cpp2?&translated->map:nullptr);
         if(invocation.diagnostic_result)unit.observe_diagnostics(invocation.diagnostic_result,&NativeDiagnosticReport::observe);
@@ -2069,6 +2075,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                                   invocation.diagnostic_result,&NativeDiagnosticReport::observe):
                           provider?unit.parse_module_provider(provider_document,module_provider,program_unit&&!program_unit->imports.empty()):
                           importer?unit.parse_module_importer(provider_document):unit.parse();
+        parsing.finish();
         if(!invocation.program_facts_output.empty()) {
             for(const auto& header:unit.dependency_headers(true))
                 if(cxc::gpu_compile::same_compile_facts_path(header,invocation.output)||
@@ -2120,9 +2127,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 record_native_diagnostic(invocation,"semantic",error,&unit.positions(),location);return false;
             }
         }
+        cxc::support::ScopedPhase semantic_phase(phases?&phases->semantic:nullptr);
 		sema::SemanticGraph graph(options.plain_char_unsigned, invocation.target);
 		graph.names.reserve(unit.counters().bindings+(importer?module_import_result->specs.size():0));
 		sema::Analyzer analyzer(graph, unit.identifiers(), sema::AnalysisMode::Semantics);
+        if(phases)analyzer.observe_instantiations(&phases->instantiation);
 		analyzer.set_source_language(options);
 		analyzer.set_atomics_enabled(options.atomics_enabled);
 		if (options.language == SourceLanguage::Cxx)
@@ -2156,6 +2165,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 if(group)for(const auto& binding:module_bindings)
                     imported_entities.insert(static_cast<const sema::FunctionEntity*>(binding.binding->entity));
             } else analyzer.analyze(unit.tree());
+            if(phases)analyzer.observe_instantiations(nullptr);
+            semantic_phase.finish();
             if(ordinary) {
                 std::string error;
                 if(!ordinary->check(ordinary_analysis.interfaces,error)) {
@@ -2860,6 +2871,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<lower::ProgramLowering::DefinitionIdentity> emitted;
             std::vector<lower::ProgramLowering::ObjectSlotIdentity> object_slots;
             std::vector<lower::ProgramLowering::IntegerOperationIdentity> integer_operations;
+            cxc::support::ScopedPhase lowering_phase(phases?&phases->lowering:nullptr);
 			lowering.lower_unit(unit.tree(), graph, analyzer, strict ? &emitted : nullptr, strict ? &object_slots : nullptr,
                 selected_loan_slots.empty()?nullptr:&selected_loan_slots,
                 selected_integer_candidates.empty()?nullptr:&selected_integer_candidates,
@@ -2867,6 +2879,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 unexpected_plan?&*unexpected_plan:nullptr,
                 expected_projection?&*expected_projection:nullptr,
                 expected_provider?&*expected_provider:nullptr,expected_provider_probe?&expected_provider_probe_sites:(strict?nullptr:program_sites));
+            lowering_phase.finish();
             if(program_sites&&!strict&&expected_provider) {
                 auto& numeric=program_sites->provider_layout;
                 numeric.error=expected_layout.error;
@@ -5697,6 +5710,7 @@ int analyze_native_observations(Invocation& v)
     NativeTuDependencyFacts inputs;
     NativeIncludeTrace trace;
     if(!paths[0].empty())inputs.include_trace=&trace;
+    inputs.phases=v.header_phases;
     v.dependency_facts_result=&inputs;
     NativeDiagnosticReport diagnostics;
     sema::NativeTypedFactsReport semantic;
@@ -5771,7 +5785,8 @@ int compile_native_reports(Invocation& invocation,bool importer)
     if(!paths[8].empty())invocation.cpp2_result=&actual_cpp2;
     NativeIncludeTrace trace;
     if(!invocation.include_trace_output.empty())actual_inputs.include_trace=&trace;
-    if(!paths[7].empty()||invocation.ordinary_module||actual_inputs.include_trace)
+    actual_inputs.phases=invocation.header_phases;
+    if(!paths[7].empty()||invocation.ordinary_module||actual_inputs.include_trace||actual_inputs.phases)
         invocation.dependency_facts_result=&actual_inputs;
     NativeDiagnosticReport diagnostics;diagnostics.source=input.name;
     bool alias_invalid=false,strict_rejected=false;
@@ -5883,6 +5898,35 @@ int compile_native_reports(Invocation& invocation,bool importer)
     }
     for(size_t i=0;i<paths.size();++i)if(!paths[i].empty())files[i]->commit();
     return EXIT_SUCCESS;
+}
+
+// Wall times are inclusive. Never add the nested intervals to their parent.
+// All reports remain observations. They cannot participate in cache admission.
+int profile_header_action(Invocation& v)
+{
+    cxc::support::HeaderPhases phases;
+    v.header_phases=&phases;
+    cxc::support::ScopedPhase action(&phases.action);
+    const int rc=v.syntax_only?analyze_native_observations(v):compile_native_reports(v,false);
+    action.finish();
+    if(rc!=EXIT_SUCCESS)return rc;
+    bool valid=true;
+    std::cerr<<"cppgm header stats v1 analysis="<<(v.syntax_only?1:0);
+    const auto show=[&](const char* name,const cxc::support::PhaseCounter& c) {
+        valid=valid&&c.valid&&c.depth==0;
+        std::cerr<<' '<<name<<"_ns="<<c.elapsed<<' '<<name<<"_calls="<<c.calls;
+    };
+    show("action",phases.action);
+    show("parse",phases.frontend);
+    show("preprocess",phases.tokens);
+    show("lookup",phases.lookup);
+    show("read",phases.disk_image);
+    show("pinned",phases.sdk_image);
+    show("semantic",phases.semantic);
+    show("template",phases.instantiation);
+    show("lower",phases.lowering);
+    std::cerr<<" valid="<<(valid?1:0)<<'\n';
+    return rc;
 }
 
 // One fresh process owns all source bodies and the only admitted object.
@@ -6962,7 +7006,7 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
 {
 
     Invocation invocation = parse(args, base);
-    if(!invocation.include_trace_output.empty()||!invocation.analysis_facts_output.empty())
+    if(invocation.header_stats||!invocation.include_trace_output.empty()||!invocation.analysis_facts_output.empty())
         validate_native_observation(invocation);
     if (!invocation.shared_inputs.libraries.empty() || !invocation.shared_inputs.runtime_path.empty()) {
         if (invocation.shared_inputs.libraries.empty() || invocation.target!=native::Target::Linux ||
@@ -7111,7 +7155,7 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
         throw InvocationError("impact facts require an ordinary non-module C++ compile without safety or ownership proofs");
     const bool semantic_reporting=!invocation.typed_facts_output.empty()||!invocation.diagnostic_facts_output.empty();
     const bool reporting=semantic_reporting||!invocation.dependency_facts_output.empty()||
-        (!invocation.syntax_only&&!invocation.include_trace_output.empty());
+        (!invocation.syntax_only&&(invocation.header_stats||!invocation.include_trace_output.empty()));
     if(reporting&&((provider&&!invocation.ordinary_module&&semantic_reporting)||invocation.output.empty()||invocation.output=="-"||!invocation.compile_only||
        invocation.syntax_only||invocation.preprocess_only||invocation.emit_lowir||invocation.x86_code.assembly_text||
        invocation.whole_source_lto||invocation.dependencies.mode==MakeDependencies::Mode::Only||
@@ -7279,6 +7323,7 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
 		return preprocess_mode(invocation);
 	if (target_model::is_i386(invocation.target) && !invocation.syntax_only && !invocation.compile_only)
 		throw InvocationError("use an ELF i386 linker for this target");
+    if(invocation.header_stats)return profile_header_action(invocation);
 	if (invocation.syntax_only)
 	{
         if(!invocation.include_trace_output.empty()||!invocation.analysis_facts_output.empty())

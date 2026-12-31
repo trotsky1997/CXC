@@ -10,6 +10,7 @@
 
 class Preprocessor;
 class SourceFile;
+namespace cxc::support { struct HeaderPhases; }
 class NativeIncludeTrace;
 
 // A report requested by the Native driver observes the actual files and
@@ -23,11 +24,13 @@ public:
     uint32_t edition=0;
     // Optional, non-owning sink. The ordinary dependency writer never reads it.
     NativeIncludeTrace* include_trace=nullptr;
+    cxc::support::HeaderPhases* phases=nullptr;
     bool complete=true,volatile_time=false,resource_embed=false;
     uint64_t probe_attempts=0,input_bytes=0,path_bytes=0;
     void content(uint64_t device,uint64_t inode,std::string_view raw);
     void input(const std::string& path,uint64_t device,uint64_t inode,bool embedded=false);
     void probe(const std::string& path,bool opened);
+    static bool direct_absolute_path(const std::string& path);
     // Use only identities captured when the source manager opened a file.
     bool observed_identity(const std::string& path,uint64_t& device,uint64_t& inode,std::string& digest)const;
     bool cacheable()const {return complete&&!volatile_time&&(!resource_embed||embedded_count_)&&!inputs_.empty();}
@@ -47,7 +50,7 @@ private:
     std::map<std::string,size_t> input_index_,probe_index_;
     std::vector<Input> inputs_;
     std::vector<Probe> probes_;
-    bool add_path(const std::string& raw,std::string& absolute);
+    const std::string& absolute_path(const std::string& raw, std::string& storage);
 };
 
 // A separate observation of one driver action. Imported modules have separate

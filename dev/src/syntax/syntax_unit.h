@@ -11,6 +11,7 @@
 #include "syntax/parser.h"
 #include "syntax/module_probe.h"
 
+namespace cxc::support { struct PhaseCounter; }
 namespace syntax {
 class OrdinaryModuleGraph;
 
@@ -73,7 +74,16 @@ public:
 	uint64_t spelling_bytes() const { return spellings_.bytes_reserved(); }
 
 private:
+    // Select the timed cursor once. The ordinary token loop stays unchanged.
+    struct TimedCursor final : PPTokenCursor {
+        Preprocessor& pp;
+        cxc::support::PhaseCounter* counter;
+        TimedCursor(Preprocessor&,NativeTuDependencyFacts*);
+        const PPToken& next() override;
+        PPTokenCursor& select();
+    };
 	Preprocessor preprocessor_;
+    TimedCursor timed_;
 	PostTokenizer post_tokens_;
 	Arena spellings_;
 	Arena arena_;

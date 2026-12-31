@@ -30,15 +30,40 @@ void NativeTuDependencyFacts::quote(std::ostream& o,std::string_view s) {
     }
     o.put('"');
 }
-bool NativeTuDependencyFacts::add_path(const std::string& raw,std::string& path) {
-    if(!complete)return false;
-    std::error_code error;
-    // Preserve actual traversal spelling, especially symlink/..; lexical
-    // collapse would observe a potentially different include candidate.
-    path=std::filesystem::absolute(raw,error).generic_string();
-    if(error||!valid_text(path)){complete=false;return false;}
-    return true;
+// Only skip a round trip through filesystem::path when both absolute()
+// and lexically_normal().generic_string() would return these exact bytes.
+// Keep platform-specific spellings and all ambiguous components on the
+// original path, including dot-prefixed names and repeated separators.
+bool NativeTuDependencyFacts::direct_absolute_path(const std::string& path)
+{
+#ifdef _WIN32
+	(void)path;
+	return false;
+#else
+	if (path.empty() || path.front() != '/' || path.size() > 4096)
+		return false;
+	const char* bytes = path.data();
+	for (size_t i = 1; i < path.size(); ++i)
+		if (!bytes[i] || (bytes[i - 1] == '/' && (bytes[i] == '/' || bytes[i] == '.')))
+			return false;
+	return true;
+#endif
 }
+
+// Borrow simple absolute spellings only during the current lookup. Both
+// fact tables still own their entries. Do not collapse symlink/.. in the
+// fallback, which could describe an entirely different file.
+const std::string& NativeTuDependencyFacts::absolute_path(const std::string& raw, std::string& storage)
+{
+	if (direct_absolute_path(raw))
+		return raw;
+	std::error_code error;
+	storage = std::filesystem::absolute(raw, error).generic_string();
+	if (error)
+		complete = false;
+	return storage;
+}
+
 void NativeTuDependencyFacts::content(uint64_t device,uint64_t inode,std::string_view raw) {
     if(!complete)return;
     const Identity key{device,inode};
@@ -60,8 +85,10 @@ void NativeTuDependencyFacts::content(uint64_t device,uint64_t inode,std::string
     contents_.emplace(key,Content{raw.size(),std::move(text)});
 }
 void NativeTuDependencyFacts::input(const std::string& raw,uint64_t device,uint64_t inode,bool embedded) {
-    std::string path;
-    if(!add_path(raw,path))return;
+    if(!complete)return;
+    std::string storage;
+    const std::string& path=absolute_path(raw,storage);
+    if(!complete)return;
     const Identity id{device,inode};
     if(!contents_.count(id)){complete=false;return;}
     if(auto found=input_index_.find(path);found!=input_index_.end()) {
@@ -70,9 +97,9 @@ void NativeTuDependencyFacts::input(const std::string& raw,uint64_t device,uint6
         if(embedded&&!prior.embedded){prior.embedded=true;++embedded_count_;}
         return;
     }
-    if(inputs_.size()>=max_paths||path.size()>max_text-path_bytes){complete=false;return;}
+    if(!valid_text(path)||inputs_.size()>=max_paths||path.size()>max_text-path_bytes){complete=false;return;}
     path_bytes+=path.size();input_index_.emplace(path,inputs_.size());
-    inputs_.push_back({std::move(path),id,embedded});
+    inputs_.push_back({path,id,embedded});
     if(embedded)++embedded_count_;
 }
 bool NativeTuDependencyFacts::observed_identity(const std::string& path,uint64_t& device,uint64_t& inode,std::string& digest)const {
@@ -91,15 +118,17 @@ bool NativeTuDependencyFacts::observed_identity(const std::string& path,uint64_t
 void NativeTuDependencyFacts::probe(const std::string& raw,bool opened) {
     ++probe_attempts;
     if(probe_attempts>max_attempts){complete=false;return;}
-    std::string path;
-    if(!add_path(raw,path))return;
+    if(!complete)return;
+    std::string storage;
+    const std::string& path=absolute_path(raw,storage);
+    if(!complete)return;
     if(auto found=probe_index_.find(path);found!=probe_index_.end()){
         if(probes_[found->second].opened!=opened)complete=false;
         return;
     }
-    if(probes_.size()>=max_paths||path.size()>max_text-path_bytes){complete=false;return;}
+    if(!valid_text(path)||probes_.size()>=max_paths||path.size()>max_text-path_bytes){complete=false;return;}
     path_bytes+=path.size();probe_index_.emplace(path,probes_.size());
-    probes_.push_back({std::move(path),opened});
+    probes_.push_back({path,opened});
 }
 bool NativeTuDependencyFacts::write(std::ostream& o)const {
     if(!valid_text(source)||!valid_text(object)||!object_bytes)return false;

@@ -1,8 +1,20 @@
 #include "syntax/syntax_unit.h"
+#include "support/phase_clock.h"
+#include "preprocess/source/tu_dependency_facts.h"
 #include "syntax/ordinary_module_graph.h"
 #include "syntax/module_intent_document.h"
 
 namespace syntax {
+SyntaxUnit::TimedCursor::TimedCursor(Preprocessor& source,NativeTuDependencyFacts* facts)
+    : pp(source),counter(facts&&facts->phases?&facts->phases->tokens:nullptr) {}
+const PPToken& SyntaxUnit::TimedCursor::next() {
+    cxc::support::ScopedPhase sample(counter);
+    return pp.next();
+}
+PPTokenCursor& SyntaxUnit::TimedCursor::select() {
+    if(counter)return *this;
+    return pp;
+}
 const SourcePositions& SyntaxUnit::positions() const {
     if(module_graph_)return *module_graph_;
     return preprocessor_;
@@ -14,7 +26,8 @@ std::string SyntaxUnit::describe(uint32_t location,const char* message) const {
 
 SyntaxUnit::SyntaxUnit(const PreprocessorOptions& options,const std::string& path,bool syntax_only,NativeTuDependencyFacts* dependency_facts,
     std::istream* input,const driver::NativeCpp2SourceMap* cpp2_map)
-	: preprocessor_(options,path,input,dependency_facts,cpp2_map), post_tokens_(preprocessor_, &preprocessor_.identifiers(), options.literals,
+	: preprocessor_(options,path,input,dependency_facts,cpp2_map),
+      timed_(preprocessor_,dependency_facts), post_tokens_(timed_.select(), &preprocessor_.identifiers(), options.literals,
 										options.target, options.gnu_c(), options.cxx_edition),
 	  tokens_(post_tokens_, spellings_, options.language == SourceLanguage::C),
 	  parser_(tokens_, preprocessor_.identifiers(), arena_, options.driver_language(), options.cxx_edition >= 14,

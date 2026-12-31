@@ -26,6 +26,7 @@
 
 class SourcePositions;
 struct PreprocessorOptions;
+namespace cxc::support { struct PhaseCounter; }
 
 class IdentifierTable;
 struct CharacterLiteralValue;
@@ -57,6 +58,7 @@ class Analyzer
 public:
 	Analyzer(SemanticGraph& graph, IdentifierTable& identifiers, AnalysisMode mode = AnalysisMode::Types);
 	~Analyzer();
+    void observe_instantiations(cxc::support::PhaseCounter* value) { instantiation_time_=value; }
 
 	void analyze(const syntax::TranslationUnit& unit,
         const std::vector<NativeModuleImportSpec>* imports=nullptr,
@@ -2029,6 +2031,7 @@ private:
 	static Scope* enclosing_namespace(Scope* scope);
 	static bool encloses(const Scope* outer, const Scope* inner);
 
+    cxc::support::PhaseCounter* instantiation_time_=nullptr;
 	SemanticGraph& graph_;
 	AnalysisMode mode_;
 	bool hosted_ = false;

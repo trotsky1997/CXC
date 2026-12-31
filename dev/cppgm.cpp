@@ -769,7 +769,7 @@ DriverInvocation parse_driver_invocation(const vector<string>& args)
 		{
 			continue;
 		}
-		if (args[i] == "--stats" || args[i] == "--stats-functions" || args[i].compare(0, 15, "--verify-passes") == 0)
+		if (args[i] == "--stats" || args[i] == "--stats-header" || args[i] == "--stats-functions" || args[i].compare(0, 15, "--verify-passes") == 0)
 		{
 			continue;
 		}

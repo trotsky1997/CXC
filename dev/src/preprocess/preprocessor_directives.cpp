@@ -4,6 +4,7 @@
 
 #include "preprocess/preprocessor.h"
 #include "preprocess/source/tu_dependency_facts.h"
+#include "support/phase_clock.h"
 
 #include <algorithm>
 #include <cstring>
@@ -52,11 +53,13 @@ bool DecodeOrdinaryString(const PPToken& token, std::string& text)
 }
 
 // `name` in `directory` (an -I directory, with or without its slash).
-std::string joined_path(const std::string& directory, const std::string& name)
+void join_path(std::string& path, const std::string& directory, const std::string& name)
 {
-	if (directory.empty() || directory[directory.size() - 1] == '/')
-		return directory + name;
-	return directory + "/" + name;
+	path.clear();
+	path += directory;
+	if (!directory.empty() && directory.back() != '/')
+		path.push_back('/');
+	path += name;
 }
 
 } // namespace
@@ -592,21 +595,33 @@ std::string Preprocessor::read_replaced_include_name(const PPToken& directive, c
 
 SourceFile* Preprocessor::open_include_candidate(const std::string& path, const char* group, int32_t index)
 {
+    auto* phases=dependency_facts_?dependency_facts_->phases:nullptr;
+    cxc::support::ScopedPhase timing(phases?&phases->lookup:nullptr);
     auto open=[&]()->SourceFile* {
     if(native_sdk_root_.empty()) return files_.open(path);
     // SDK files are supplied only from the pinned exact declared physical
     // header images. Never resolve an unlisted descendant or escape from a
     // SDK search path. Explicit project input paths remain normal includes.
-    const auto inside=[&](const std::string& p) {
-        return p==native_sdk_root_ || (p.size()>native_sdk_root_.size() &&
-            p.compare(0,native_sdk_root_.size(),native_sdk_root_)==0 && p[native_sdk_root_.size()]=='/');
+    const auto inside = [&](const std::string& p) {
+        const auto n = native_sdk_root_.size();
+        return p.size() >= n && (p.size() == n || p[n] == '/') && p.compare(0, n, native_sdk_root_) == 0;
     };
-    std::error_code error;
-    const auto normalized=std::filesystem::absolute(std::filesystem::path(path),error).lexically_normal().generic_string();
-    if(inside(path) || (!error && inside(normalized))) {
-        if(error || path!=normalized) return nullptr;
-        for(const auto& header:native_sdk_headers_)
-            if(header.path==path) return files_.add_pinned_file(path,header.text,header.identity);
+    const bool pinned = inside(path);
+    if (!NativeTuDependencyFacts::direct_absolute_path(path)) {
+        std::error_code error;
+        const auto normalized = std::filesystem::absolute(std::filesystem::path(path), error)
+                                    .lexically_normal().generic_string();
+        // Reject a noncanonical spelling inside the SDK in either direction.
+        if ((pinned && (error || path != normalized)) || (!pinned && !error && inside(normalized)))
+            return nullptr;
+    }
+    if (pinned) {
+        // The selected string equality compares common prefixes even for
+        // different lengths. SDK paths share long directory prefixes.
+        const auto size = path.size();
+        for (const auto& header : native_sdk_headers_)
+            if (header.path.size() == size && header.path == path)
+                return files_.add_pinned_file(path, header.text, header.identity);
         return nullptr;
     }
     return files_.open(path);
@@ -626,12 +641,14 @@ SourceFile* Preprocessor::find_include(
 	const size_t start = angle ? angle_paths_ : 0;
 	const auto search = [&](size_t first) -> SourceFile* {
 		for (size_t i = first; i < include_paths_.size(); ++i)
-			if (SourceFile* match = open_include_candidate(path = joined_path(include_paths_[i], name),
-					"search", static_cast<int32_t>(i)))
+		{
+			join_path(path, include_paths_[i], name);
+			if (SourceFile* match = open_include_candidate(path, "search", static_cast<int32_t>(i)))
 			{
 				index = static_cast<int32_t>(i);
 				return match;
 			}
+		}
 		return nullptr;
 	};
 	if (next)

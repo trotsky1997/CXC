@@ -1,5 +1,6 @@
 #include "preprocess/source/source_files.h"
 #include "preprocess/source/tu_dependency_facts.h"
+#include "support/phase_clock.h"
 
 #if __STDC_HOSTED__
 #include <sys/stat.h>
@@ -90,6 +91,8 @@ SourceFile* SourceFiles::add_pinned_file(const std::string& path,const std::stri
         observe_input(path,existing->second);
         return existing->second;
     }
+    auto* phases=dependency_facts_?dependency_facts_->phases:nullptr;
+    cxc::support::ScopedPhase timing(phases?&phases->sdk_image:nullptr);
     if(dependency_facts_)dependency_facts_->content(identity.device,identity.inode,text);
     files_.emplace_back(new SourceFile(path,identity,true,SourceBuffer(text,translation_)));
     auto* file=files_.back().get();
@@ -127,6 +130,8 @@ SourceFile* SourceFiles::find_or_read(const std::string& path)
 	auto found = by_identity_.find(identity);
 	if (found != by_identity_.end())
 		return found->second;
+    auto* phases=dependency_facts_?dependency_facts_->phases:nullptr;
+    cxc::support::ScopedPhase timing(phases?&phases->disk_image:nullptr);
 	std::ifstream in(path, std::ios::binary);
 	if (!in)
 		return nullptr;

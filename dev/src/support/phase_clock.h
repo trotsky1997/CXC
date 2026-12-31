@@ -41,4 +41,39 @@ inline unsigned long long nanoseconds_since(PhaseMark begin) {
 inline double milliseconds_since(PhaseMark begin) {
     return static_cast<double>(nanoseconds_since(begin))/1000000.0;
 }
+
+// Count nested requests but time their union. Each action owns its timers.
+struct PhaseCounter {
+    unsigned long long elapsed = 0, calls = 0;
+    unsigned depth = 0;
+    bool valid = true;
+};
+struct HeaderPhases {
+    PhaseCounter frontend, tokens, lookup, disk_image, sdk_image, semantic, instantiation, lowering, action;
+};
+class ScopedPhase {
+    PhaseCounter* counter_;
+    PhaseMark start_{};
+public:
+    explicit ScopedPhase(PhaseCounter* c) : counter_(c) {
+        if(!c)return;
+        ++c->calls;
+        if(c->depth++==0)start_=phase_now();
+    }
+    ScopedPhase(const ScopedPhase&)=delete;
+    ScopedPhase& operator=(const ScopedPhase&)=delete;
+    ~ScopedPhase() { finish(); }
+    void finish() noexcept {
+        auto* c=counter_;
+        counter_=nullptr;
+        if(!c||--c->depth!=0)return;
+        unsigned long long ns=0;
+        try {
+            if(!phase_elapsed_ns(start_,phase_now(),ns)||c->elapsed+ns<c->elapsed)c->valid=false;
+            else c->elapsed+=ns;
+        } catch(const std::runtime_error&) {
+            c->valid=false;
+        }
+    }
+};
 }
