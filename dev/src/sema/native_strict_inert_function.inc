@@ -4,10 +4,12 @@
     bool inert_function_template(const TemplateDecl& t,const Scope* owner) {
         if(summaries_||unexpected_enrolled_||expected_provider_witness_||allocation_role_||analyzer_.c_source()||
            !owner||owner->kind!=ScopeKind::Namespace||!t.declaration||t.declaration->kind!=DeclKind::Function||
-           !t.parameters||!t.parameters->parameters.size||t.parameters->parameters.size>2||TemplateConstraint(t))return false;
+           !t.parameters||!t.parameters->parameters.size||t.parameters->parameters.size>2)return false;
         const auto& d=static_cast<const FunctionDecl&>(*t.declaration);
         const auto* b=d.declared;
         const auto* f=function(b);
+        const bool extent=f&&f->is_operator&&!extent_readers_.empty()&&t.parameters->parameters.size==2;
+        if(TemplateConstraint(t)&&!extent)return false;
         if(!f||!f->is_constexpr||f->is_consteval||!f->templated||f->member||f->instantiated||
            f->primary||PatternOf(f)||ArgumentsOf(f)||f->explicit_specialization||f->explicit_instantiation||
            f->extern_instantiation||f->instantiation!=FactState::NotStarted||!f->defined||f->unanalyzed_body||
@@ -23,6 +25,7 @@
         if(!h||h->count!=t.parameters->parameters.size||h->trailing_pack!=h->count||!h->parameters||f->templ->trailing_result||
            f->templ->definition_type||!scope||scope->parent!=owner||!f->scope||
            f->scope->kind!=ScopeKind::Function||f->scope->entity!=f||f->scope->parent!=scope)return false;
+        if(extent)return extent_comparison(t,d,f,h);
         if(h->count==2&&t.parameters->parameters[0]&&
            t.parameters->parameters[0]->kind==TemplateParameterKind::ConstrainedType) {
             const auto previous=comparison_;
@@ -150,7 +153,9 @@
         for(const auto& [f,pattern]:inert_functions_) {
             if(!step(f->definition_location-1))return false;
             if(pattern.role==InertRole::Comparison) {
-                if(comparison_.next!=Comparison::Done||definitions_.contains(f)||template_patterns_.contains(f)) {
+                const bool valid=pattern.transform?extent_readers_.contains(pattern.transform)&&
+                    inert_class_templates_.contains(pattern.transform):comparison_.next==Comparison::Done;
+                if(!valid||definitions_.contains(f)||template_patterns_.contains(f)) {
                     unknown(UINT32_MAX,"invalid declaration-only integer comparison identity");return false;
                 }
             }else if(pattern.view()) {
@@ -187,6 +192,10 @@
                 }
                 if(f&&f->primary&&inert_functions_.contains(f->primary)&&inert_functions_.at(f->primary).integral()) {
                     unknown(UINT32_MAX,"explicit instantiation of a declaration-only integral projection");return false;
+                }
+                if(f&&f->primary&&inert_functions_.contains(f->primary)&&
+                   inert_functions_.at(f->primary).role==InertRole::Comparison&&inert_functions_.at(f->primary).transform) {
+                    unknown(UINT32_MAX,"explicit instantiation of a declaration-only extent comparison");return false;
                 }
                 const bool exchange=f&&f->primary&&inert_functions_.contains(f->primary)&&
                     inert_functions_.at(f->primary).exchange();
@@ -226,7 +235,9 @@
             else if(instance)unknown(instance->templ->definition->location,"specialization of a declaration-only class template");
             else if(probe)unknown(probe->templ->location,"specialization of a declaration-only default probe or observer");
             else if(selected&&inert_functions_.at(selected).role==InertRole::Comparison)
-                unknown(UINT32_MAX,"specialization of a declaration-only integer comparison");
+                unknown(UINT32_MAX,inert_functions_.at(selected).transform?
+                    "specialization of a declaration-only extent comparison":
+                    "specialization of a declaration-only integer comparison");
             else if(selected&&inert_functions_.at(selected).view())
                 unknown(UINT32_MAX,"specialization of a declaration-only const view");
             else if(selected)unknown(selected->definition_location-1,inert_functions_.at(selected).role==InertRole::Factory?

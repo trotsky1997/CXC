@@ -77,6 +77,7 @@
         return true;
     }
 #include "sema/native_strict_extent_methods.inc"
+#include "sema/native_strict_extent_comparison.inc"
     bool fixed_extent_record(const TemplateDecl& td,const Scope* owner,const ClassSpecifier& w) {
         if(w.members.empty()||w.members.size>40||!td.parameters||td.parameters->parameters.size!=2)return false;
         const auto* c=inert_record_primary(td,owner,&w,2,false,TokenKind::KW_STRUCT,true);
@@ -92,5 +93,8 @@
            !extent_field(r,static_cast<const SimpleDecl&>(*w.members[i])))return false;
         if(!extent_methods(r,w,i+1))return false;
         ++out_.lookup_identity_checks;
+        for(const auto& [f,role]:r.methods)
+            if(role==ExtentRecord::Index&&f->type->function_cv==kConst&&
+               !extent_readers_.emplace(c,ExtentReader{r.extent->value_type}).second)return false;
         return inert_class_templates_.insert(c).second;
     }

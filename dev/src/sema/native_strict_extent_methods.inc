@@ -145,40 +145,51 @@
         return iterator_id(last.condition,r.extent->name)&&iterator_literal(last.else_expr,"0")&&
             extent_test(last.then_expr,r.extent->name,TokenKind::OP_MINUS,"1");
     }
-    bool extent_fill(const ExtentRecord& r,const ExtentMethod& m,const Stmt* s) {
-        if(!s||s->kind!=StmtKind::If)return false;
-        const auto* test=static_cast<const IfStmt*>(s);
-        if(!extent_size_if(test,r.extent->name)||test->else_branch||test->then_branch->kind!=StmtKind::For)return false;
-        const auto& loop=static_cast<const ForStmt&>(*test->then_branch);
+    // Shared counted loop proof for mutation and comparison declarations.
+    const Identifier* extent_iteration(const FunctionEntity* f,const TemplateParameterEntity* extent,
+                                       const ForStmt& loop,const ExtentRecord* r) {
         if(!loop.init_declaration||loop.init_declaration->kind!=DeclKind::Simple||loop.init_expression||
            !loop.condition||loop.condition->declaration||!loop.iteration||loop.iteration->kind!=ExprKind::Unary||
-           loop.iteration->facts||!loop.body||loop.body->kind!=StmtKind::Expression||
-           static_cast<const ExpressionStmt*>(loop.body)->contract_assertion)return false;
+           loop.iteration->facts||!loop.body)return nullptr;
         const auto& d=static_cast<const SimpleDecl&>(*loop.init_declaration);
         if(d.attributes||d.decomposition||d.specifiers.size!=1||d.specifiers[0].kind!=DeclSpecKind::Name||
-           !plain_name(d.specifiers[0].name)||d.specifiers[0].name->qualified()||d.declarators.size!=1)return false;
-        const auto alias=r.aliases.find(d.specifiers[0].name->last().identifier);
-        if(alias==r.aliases.end()||alias->second!=ExtentRecord::Size)return false;
+           !plain_name(d.specifiers[0].name)||d.specifiers[0].name->qualified()||d.declarators.size!=1)return nullptr;
+        const auto* type=d.specifiers[0].name;
+        if(r) {
+            const auto alias=r->aliases.find(type->last().identifier);
+            if(alias==r->aliases.end()||alias->second!=ExtentRecord::Size)return nullptr;
+        }else if(!sequence_index_type(type,f->scope,f->owner,f->definition_ordinal,
+                                      extent->value_type,IndexKind::Storage))return nullptr;
         const auto& x=d.declarators[0];
         const auto* b=x.declared;
         const auto* v=b&&b->entity&&b->entity->kind==EntityKind::Variable?static_cast<const VariableEntity*>(b->entity):nullptr;
         if(!v||!v->name||!v->owner||v->owner->kind!=ScopeKind::Block||v->is_static||v->is_extern||v->is_thread_local||
            v->is_constexpr||v->member||v->structured_binding||v->constructor||v->c_scope_cleanup||
            b->next||b->declared_in!=v->owner||b->kind!=BindingKind::Variable||b->name!=v->name||
-           v->owner->bindings!=b||v->owner->directives||!enclosing_scope(m.f->scope,v->owner)||
-           !same_type(b->type,v->type)||!same_type(b->type,r.extent->value_type)||
+           v->owner->bindings!=b||v->owner->directives||!enclosing_scope(f->scope,v->owner)||
+           !same_type(b->type,v->type)||!same_type(b->type,extent->value_type)||
            !iterator_name(x.declarator,false)||x.declarator->name->last().identifier!=v->name||
            !x.initializer||x.initializer->kind!=InitializerKind::Assign||!x.initializer->arguments.empty()||
-           !iterator_literal(x.initializer->expression,"0"))return false;
+           !iterator_literal(x.initializer->expression,"0"))return nullptr;
         const auto* entry=graph_.names.find(v->owner,v->name);
-        if(!entry||entry->value!=b||v->name==m.argument||v->name==r.extent->name||v->name==r.element->name||
-           graph_.names.find(r.cls->scope,v->name))return false;
+        if(!entry||entry->value!=b||v->name==extent->name||graph_.names.find(f->scope,v->name)||
+           graph_.names.find(f->scope->parent,v->name)||(r&&v->name==r->element->name))return nullptr;
         const auto* condition=iterator_binary(loop.condition->expression,TokenKind::OP_LT);
         const auto& advance=static_cast<const UnaryExpr&>(*loop.iteration);
+        if(!condition||!iterator_id(condition->left,v->name)||!iterator_id(condition->right,extent->name)||
+           advance.op!=TokenKind::OP_INC||!iterator_id(advance.operand,v->name))return nullptr;
+        return v->name;
+    }
+    bool extent_fill(const ExtentRecord& r,const ExtentMethod& m,const Stmt* s) {
+        if(!s||s->kind!=StmtKind::If)return false;
+        const auto* test=static_cast<const IfStmt*>(s);
+        if(!extent_size_if(test,r.extent->name)||test->else_branch||test->then_branch->kind!=StmtKind::For)return false;
+        const auto& loop=static_cast<const ForStmt&>(*test->then_branch);
+        const auto* index=extent_iteration(m.f,r.extent,loop,&r);
+        if(!index||loop.body->kind!=StmtKind::Expression||
+           static_cast<const ExpressionStmt*>(loop.body)->contract_assertion)return false;
         const auto* update=iterator_binary(iterator_statement(loop.body),TokenKind::OP_ASS,ExprKind::Assign);
-        return condition&&iterator_id(condition->left,v->name)&&iterator_id(condition->right,r.extent->name)&&
-            advance.op==TokenKind::OP_INC&&iterator_id(advance.operand,v->name)&&update&&
-            extent_element(r,m,update->left,v->name)&&iterator_id(update->right,m.argument);
+        return update&&extent_element(r,m,update->left,index)&&iterator_id(update->right,m.argument);
     }
     // This expression is accepted only as the failure arm of the exact
     // test index >= extent. The independently proved exception interface

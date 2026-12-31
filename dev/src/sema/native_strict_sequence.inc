@@ -29,9 +29,16 @@
     bool sequence_head(const TemplateDecl& t,const TemplateHead* h,const Scope* owner,
                        unsigned type_count,bool extent,bool test,bool pack,
                        IndexKind indices=IndexKind::Declared) {
+        return h&&NativeStrictTemplateAudit::unconstrained(analyzer_,h)&&
+            sequence_parameters(t,h,owner,type_count,extent,test,pack,indices);
+    }
+    // Only the formal parameter list. The caller must separately check the
+    // exact head constraint, or prove its absence via sequence_head.
+    bool sequence_parameters(const TemplateDecl& t,const TemplateHead* h,const Scope* owner,
+                             unsigned type_count,bool extent,bool test,bool pack,IndexKind indices) {
         const auto size=type_count+extent+test+pack;
         if(!size||!h||!isolated_at(owner,h->ordinal)||!h->parameters||h->count!=size||t.parameters->parameters.size!=size||
-           h->trailing_pack!=size-unsigned(pack)||!NativeStrictTemplateAudit::unconstrained(analyzer_,h))return false;
+           h->trailing_pack!=size-unsigned(pack))return false;
         const auto* scope=h->parameters[0]?h->parameters[0]->owner:nullptr;
         if(!scope||scope->kind!=ScopeKind::TemplateParameters||scope->parent!=owner||scope->directives)return false;
         for(unsigned i=0;i<size;++i) {

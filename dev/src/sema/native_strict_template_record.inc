@@ -200,9 +200,11 @@
         }
         return true;
     }
+#include "sema/native_strict_extent_guide.inc"
     bool record_guide(const TemplateDecl& t,const Scope* owner) {
-        if(inert_class_templates_.empty()||!owner||owner->kind!=ScopeKind::Namespace||t.kind!=DeclKind::Template||
-           !t.declaration||t.declaration->kind!=DeclKind::DeductionGuide||TemplateConstraint(t)||
+        if(inert_class_templates_.empty()||!owner||owner->kind!=ScopeKind::Namespace||
+           (t.kind!=DeclKind::Template&&!TemplateConstraint(t))||
+           !t.declaration||t.declaration->kind!=DeclKind::DeductionGuide||
            !t.parameters||t.parameters->parameters.size!=2||!step(t.location))return false;
         const auto& d=static_cast<const DeductionGuideDecl&>(*t.declaration);
         const auto* e=d.name?graph_.names.find(owner,d.name):nullptr;
@@ -212,6 +214,7 @@
            d.is_explicit||d.explicit_condition||!d.parameters||d.parameters->has_defaults||
            d.parameters->ellipsis||d.parameters->parameters.size!=2)return false;
         const auto* c=static_cast<const ClassEntity*>(tag->entity);
+        if(TemplateConstraint(t))return extent_guide(t,owner,d,c);
         if(c->owner!=owner||!inert_class_templates_.contains(c)||c->templ->definition->members.size!=15)return false;
         const auto* f=NativeStrictTemplateAudit::declared_guide(analyzer_,c);
         const auto* h=f?HeadOf(f):nullptr;
