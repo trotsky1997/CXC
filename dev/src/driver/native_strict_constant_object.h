@@ -71,12 +71,18 @@ inline bool strict_private_mask_initializer(const lowir::Program& p,lowir::Symbo
 inline bool strict_constant_objects(const native::object::ObjectFile& o,const NativeStrictReport& report)
 {
     using namespace native::object;
-    struct Expected {uint64_t bits;unsigned width;bool local=false;};
+    struct Expected {uint64_t bits;unsigned width;bool local=false;const std::string* literal=nullptr;};
     std::unordered_map<std::string,Expected> values;
     if(report.inline_constants.size()>4096||report.private_masks.size()>4096||report.inline_tags.size()>4096)return false;
     if(report.private_unsigned.size()>4096)return false;
-    const auto private_bytes=8*report.private_masks.size()+4*report.private_unsigned.size();
-    const unsigned private_alignment=report.private_masks.empty()?4:8;
+    auto private_bytes=8*report.private_masks.size()+4*report.private_unsigned.size();
+    const unsigned private_alignment=!report.private_masks.empty()?8:!report.private_unsigned.empty()?4:1;
+    for(const auto& row:report.byte_unit.literals) {
+        if(!report.byte_unit.source_functions||row.bytes.size()<2||row.bytes.size()>4097||
+           row.bytes.back()||row.bytes.find('\0')!=row.bytes.size()-1||row.binding||
+           !values.emplace(row.name,Expected{0,unsigned(row.bytes.size()),true,&row.bytes}).second)return false;
+        private_bytes+=row.bytes.size();
+    }
     for(const auto& c:report.private_unsigned)
         if(!values.emplace(c.name,Expected{c.bits,4,true}).second)return false;
     for(const auto& c:report.inline_constants)
@@ -114,8 +120,8 @@ inline bool strict_constant_objects(const native::object::ObjectFile& o,const Na
             // The real producer pools these definitions in one ungrouped
             // section. Disjoint aligned slots must cover all its bytes.
             if((private_section&&s.section!=private_section)||sec.group!=kNoGroup||
-               sec.size!=private_bytes||s.value%width||s.value>sec.size||width>sec.size-s.value)return false;
-            for(unsigned at=0;at<width;at+=4)
+               sec.size!=private_bytes||(!it->second.literal&&s.value%width)||s.value>sec.size||width>sec.size-s.value)return false;
+            for(unsigned at=0;at<width;++at)
                 if(!offsets.insert(s.value+at).second)return false;
             private_section=s.section;
             sections.insert(s.section);
@@ -124,9 +130,11 @@ inline bool strict_constant_objects(const native::object::ObjectFile& o,const Na
             const auto& group=o.groups[sec.group];
             if(group.signature!=i||group.sections.size()!=1||group.sections.front()!=s.section)return false;
         }
-        for(unsigned j=0;j<width;++j)if(sec.bytes[s.value+j]!=uint8_t(it->second.bits>>(8*j)))return false;
+        if(const auto* literal=it->second.literal) {
+            if(std::memcmp(sec.bytes.data()+s.value,literal->data(),width))return false;
+        } else for(unsigned j=0;j<width;++j)if(sec.bytes[s.value+j]!=uint8_t(it->second.bits>>(8*j)))return false;
     }
-    if(found.size()!=values.size()||4*offsets.size()!=private_bytes)return false;
+    if(found.size()!=values.size()||offsets.size()!=private_bytes)return false;
     if(sections.empty())return true;
     // No address, alias, indirect initialization, competing group or
     // runtime relocation may be justified by a folded-value witness.
@@ -142,9 +150,61 @@ inline bool strict_constant_objects(const native::object::ObjectFile& o,const Na
         if(sections.contains(owner)&&o.sections[owner].group!=i)return false;
         for(auto id:g.sections)if(sections.contains(id)&&o.sections[id].group!=i)return false;
     }
-    for(const auto& sec:o.sections)
-        for(const auto& r:sec.relocations)
-            if(r.symbol>=o.symbols.size()||sections.contains(o.symbols[r.symbol].section))return false;
+    // In the text-return domain only, bind every PC-relative reference
+    // back to one exact checked instruction in the owning function.
+    // ELF readers can renumber both symbols and sections.
+    std::unordered_map<uint64_t,std::string> pending;
+    if(report.byte_unit.source_functions) {
+        const auto& g=report.byte_unit;
+        if(!g.verified||g.machine_groups!=o.groups.size())return false;
+        std::unordered_map<std::string,uint32_t> code;
+        for(uint32_t j=1;j<o.symbols.size();++j) {
+            const auto& f=o.symbols[j];
+            if(f.type==SymbolType::Function&&!code.emplace(o.string(f.name),j).second)return false;
+        }
+        if(code.size()!=g.functions.size())return false;
+        for(const auto& owner:g.functions) {
+            const auto it=code.find(owner.name);
+            if(it==code.end())return false;
+            const auto& entry=o.symbols[it->second];
+            if(!entry.section||entry.section>=o.sections.size()||entry.size!=owner.bytes.size()||
+               unsigned(entry.binding)!=owner.binding||entry.visibility!=Visibility::Default)return false;
+            const auto& body=o.sections[entry.section];
+            if(body.kind!=SectionKind::Text||entry.value>body.bytes.size()||
+               entry.size>body.bytes.size()-entry.value||
+               std::memcmp(body.bytes.data()+entry.value,owner.bytes.data(),entry.size))return false;
+            if(entry.binding==Binding::Weak) {
+                if(body.group>=o.groups.size()||o.groups[body.group].signature!=it->second||
+                   o.groups[body.group].sections.size()!=1||o.groups[body.group].sections[0]!=entry.section)return false;
+            } else if(body.group!=kNoGroup)return false;
+        }
+        for(const auto& ref:g.references) {
+            const auto it=code.find(ref.owner);
+            if(it==code.end())return false;
+            const auto& entry=o.symbols[it->second];
+            if(ref.offset>entry.size||entry.size-ref.offset<4||entry.value+ref.offset>UINT32_MAX)return false;
+            if(ref.type!=R_X86_64_PC32)continue;
+            const auto key=(uint64_t(entry.section)<<32)|(entry.value+ref.offset);
+            if(!pending.emplace(key,ref.target).second)return false;
+        }
+        if(pending.size()!=g.machine_literals)return false;
+    }
+    for(uint32_t id=0;id<o.sections.size();++id) {
+        const auto& sec=o.sections[id];
+        for(const auto& r:sec.relocations) {
+            if(r.symbol>=o.symbols.size())return false;
+            const auto& target=o.symbols[r.symbol];
+            if(!sections.contains(target.section))continue;
+            if(r.offset>UINT32_MAX||sec.kind!=SectionKind::Text||r.type!=R_X86_64_PC32||r.addend!=-4||
+               target.type!=SymbolType::Object||target.binding!=Binding::Local)return false;
+            const auto site=pending.find((uint64_t(id)<<32)|r.offset);
+            if(site==pending.end()||site->second!=o.string(target.name))return false;
+            const auto literal=values.find(site->second);
+            if(literal==values.end()||!literal->second.literal)return false;
+            pending.erase(site);
+        }
+    }
+    if(!pending.empty())return false;
     return true;
 }
 // Source checks establish an empty trivial type and an evaluated empty

@@ -43,6 +43,7 @@
 #include "gpu_compile/lowir_slot_init_partitions.hpp"
 #include "gpu_compile/native_strict_pair_lowir.hpp"
 #include "gpu_compile/native_strict_integral_lowir.hpp"
+#include "gpu_compile/native_strict_byte_lowir.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1697,8 +1698,15 @@ struct StrictIntegral {
     native::NativeStrictArithmeticAbi abi;
 };
 
+struct StrictByte {
+    cxc::gpu_compile::NativeByteContracts table;
+    std::unordered_map<uint32_t,lowir::SymbolId> by_index;
+    native::NativeStrictArithmeticAbi abi;
+};
+
 struct StrictPairs {
     StrictIntegral integral;
+    StrictByte bytes;
     cxc::gpu_compile::NativePairContracts contracts;
     std::unordered_map<uint32_t,lowir::SymbolId> by_index;
     std::unordered_map<lowir::SymbolId,cxc::gpu_compile::NativePairEffects> effects;
@@ -1897,6 +1905,7 @@ struct StrictPairSource {
 
 
 #include "driver/native_strict_integral.inc"
+#include "driver/native_strict_byte.inc"
 #include "driver/native_strict_integral_numeric.inc"
 
 // The existing ABI validator checks register parts and frame homes. The
@@ -2051,6 +2060,14 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         }
     }
     std::size_t work_budget = 1u << 20;
+    if(report.byte_unit.source_functions&&(summary||direct_mutable_mode||direct_array_mode||!tls_regions.empty()||
+       report.provisional_runtime||report.pair.functions||report.integral.source_functions||
+       !pairs.contracts.functions.empty()||!pairs.integral.table.functions.empty()||
+       pairs.bytes.table.functions.size()!=report.byte_unit.source_functions+1||
+       pairs.bytes.by_index.size()!=pairs.bytes.table.functions.size()||
+       report.byte_unit.literals.size()+report.private_unsigned.size()!=program.globals.size())) {
+        report.findings.push_back(location({},"CXN0001","byte dispatch requires one complete unit",true));return;
+    }
     if(report.integral.source_functions&&(summary||direct_mutable_mode||direct_array_mode||!tls_regions.empty()||
        report.provisional_runtime||report.pair.functions||!pairs.contracts.functions.empty()||
        pairs.integral.table.functions.size()!=report.integral.source_functions+1||
@@ -2092,6 +2109,13 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         const auto& regions=found==objects.end() ? no_regions : found->second;
         const auto pair=report.pair.functions?pairs.by_index.find(index):pairs.by_index.end();
         const bool pair_body=pair!=pairs.by_index.end();
+        const auto row=pairs.bytes.by_index.find(index);
+        const bool byte_body=row!=pairs.bytes.by_index.end();
+        if(byte_body!=bool(report.byte_unit.source_functions)||
+           (byte_body&&(pair_body||!regions.empty()||mutable_regions.count(index)||
+                       row->second>=program.symbols.size()||program.symbols[row->second].detail!=index))) {
+            report.findings.push_back(location(function.location,"CXN0001","byte dispatch storage ownership mismatch",true));return;
+        }
         const auto integral=pairs.integral.by_index.find(index);
         const bool integral_body=integral!=pairs.integral.by_index.end();
         if(integral_body!=bool(report.integral.source_functions)||
@@ -2105,9 +2129,11 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         }
         std::size_t facts=regions.size();
         if(integral_body)facts+=2*body.parameter_count;
+        if(byte_body)facts+=6*body.parameter_count;
         for (const auto& slot:body.slots) {
             if (slot.type.is_integer() || slot.type.is_float() || slot.type.is_pointer()) ++facts;
             else if((pair_body||integral_body)&&slot.type.is_object())facts+=2;
+            else if(byte_body&&slot.type.is_object())facts+=6;
         }
         const auto partitions = std::max<std::size_t>(1, (facts + 63) / 64);
         if (partitions > lowir_slot_init_max_partitions ||
@@ -2135,7 +2161,10 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
         }
         NativePairEffects effects{};
         NativeIntegralEffects arithmetic{};
-        const auto graphs = integral_body ? lower_native_strict_integral_partitions(program,integral->second,
+        NativeByteEffects byte_effects{};
+        const auto graphs = byte_body ? lower_native_strict_byte_partitions(program,row->second,
+                pairs.bytes.table,byte_effects) :
+             integral_body ? lower_native_strict_integral_partitions(program,integral->second,
                 pairs.integral.table,arithmetic) :
              pair_body ? lower_native_strict_pair_partitions(program,pair->second,pairs.contracts,effects) :
              summary||direct_mutable_mode||direct_array_mode ? lower_closed_borrow_slot_init_partitions(body,regions,borrow_symbols.at(index),borrow_contracts,aliases,
@@ -2216,6 +2245,24 @@ void check_strict_initialization(const lowir::Program& program, const std::strin
             counts.lowir_calls+=effects.calls;counts.lowir_results+=effects.results;
             counts.lowir_returns+=effects.returns;counts.lowir_copies+=effects.copies;
             counts.padded_copies+=effects.padded_copies;counts.field_copies+=effects.field_copies;
+        }
+        if(byte_body) {
+            auto& counts=report.byte_unit;
+            ++counts.lowir_functions;
+            counts.lowir_inputs+=byte_effects.inputs;
+            counts.lowir_calls+=byte_effects.calls;
+            counts.lowir_arguments+=byte_effects.arguments;
+            counts.lowir_aggregate_calls+=byte_effects.aggregate_calls;
+            counts.lowir_record_calls+=byte_effects.record_calls;
+            counts.lowir_copies+=byte_effects.copies;
+            counts.lowir_returns+=byte_effects.returns;
+            counts.lowir_switches+=byte_effects.switches;
+            counts.lowir_cases+=byte_effects.cases;
+            counts.lowir_branches+=byte_effects.branches;
+            counts.lowir_literals+=byte_effects.literals;
+            counts.lowir_literal_bytes+=byte_effects.literal_bytes;
+            counts.lowir_field_reads+=byte_effects.field_reads;
+            counts.lowir_field_writes+=byte_effects.field_writes;
         }
         if(integral_body) {
             auto& counts=report.integral;
@@ -2667,6 +2714,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             std::vector<sema::NativeStrictCallEdge> static_member_calls,pair_calls;
             std::vector<const sema::FunctionEntity*> checked_pair_functions;
             sema::NativeStrictIntegralPlan integral_plan;
+            sema::NativeStrictBytePlan byte_plan;
             std::unordered_map<const sema::FunctionEntity*,std::string> provider_export_entities;
             std::vector<sema::NativeStrictObjectIdentity> checked_objects;
             std::vector<sema::NativeStrictTlsIdentity> checked_tls;
@@ -2797,7 +2845,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                         graph,options.cxx_edition,analyzer,*invocation.ownership,grouped_declarations,
                         expected_collection&&expected_collection->candidate_eligible&&!options.modes.exceptions?&candidate_source:nullptr):
                     sema::CheckNativeStrictScope(unit.tree(), unit.builtin_begin(), unit.builtin_end(), graph, options.cxx_edition, analyzer, invocation.ownership,
-                        invocation.provisional_runtime?&invocation.provisional_role:nullptr);
+                        invocation.provisional_runtime?&invocation.provisional_role:nullptr,true);
                 strict->grouped_expected_provider_declaration_witnesses+=grouped_declarations.provider_witnesses;
                 strict->grouped_expected_caller_declaration_witnesses+=grouped_declarations.caller_witnesses;
                 strict->grouped_expected_enum_declarations+=grouped_declarations.enum_declarations;
@@ -3225,6 +3273,10 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 strict->selector_initializers+=result.selector_initializers;
                 checked_pair_functions=std::move(result.checked_pair_functions);
                 integral_plan=std::move(result.integral);
+                byte_plan=std::move(result.bytes);
+                for(const auto& c:byte_plan.calls)selected_integer_candidates.insert(c.expression);
+                for(const auto& c:byte_plan.aggregates)selected_integer_candidates.insert(c.expression);
+                for(const auto& c:byte_plan.literals)selected_integer_candidates.insert(c.expression);
                 for(const auto& c:integral_plan.calls)selected_integer_candidates.insert(c.expression);
                 for(const auto& c:integral_plan.aggregates)selected_integer_candidates.insert(c.expression);
                 for(const auto& c:integral_plan.operations)selected_integer_candidates.insert(c.expression);
@@ -3527,6 +3579,18 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     checked_functions.begin(),checked_functions.end());
                 const std::unordered_set<const sema::FunctionEntity*> static_members(checked_static_members.begin(),checked_static_members.end());
                 std::unordered_set<uint32_t> indices;
+                std::optional<StrictByteSource> byte_source;
+                if(byte_plan.record) {
+                    if(!pairs||integral_plan.record||!checked_pair_functions.empty()||!pair_calls.empty()||invocation.ownership||
+                       invocation.strict_program||invocation.provisional_runtime||provider||importer||program_unit||
+                       program_sites||expected_collection||strict->empty_translation_unit||strict->unexpected_lowir_pending||
+                       strict->expected_provider_preopt_pending||!static_member_calls.empty()||
+                       !byte_source.emplace(byte_plan).prepare(pairs->bytes,*strict,remaining)) {
+                        strict->findings.push_back({"CXN0001","incomplete byte dispatch source graph",path,0,0,true});
+                        return strict_result(invocation,*strict);
+                    }
+                }
+
                 std::optional<StrictIntegralSource> integral_source;
                 if(integral_plan.record) {
                     if(!pairs||!checked_pair_functions.empty()||!pair_calls.empty()||invocation.ownership||
@@ -3659,7 +3723,12 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                             }
                         }
                     }
-                    if(integral_source) {
+                    if(byte_source) {
+                        if(direct_static_member||direct_mutable_bool||direct_array_view||direct_enum_entity||
+                           !byte_source->definition(entity,definition.function_index,definition.symbol,program,pairs->bytes)) {
+                            fail_abi("byte dispatch definition or parameter binding differs");continue;
+                        }
+                    } else if(integral_source) {
                         if(direct_static_member||direct_mutable_bool||direct_array_view||direct_enum_entity||
                            !integral_source->definition(entity,definition.function_index,definition.symbol,program,pairs->integral)) {
                             fail_abi("integral dispatch definition identity or parameter binding differs");continue;
@@ -3705,6 +3774,11 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     emitted_entities.emplace(definition.entity,definition.function_index);
                     strict->runtime_function_indices.push_back(definition.function_index);
                     ++strict->functions;
+                }
+                if(byte_source&&!byte_source->finish(emitted_symbols,lowering,lowering.program(),
+                                                      integer_operations,pairs->bytes,*strict)) {
+                    strict->findings.push_back({"CXN0001","byte call, initializer or literal differs from selected lowering",path,0,0,true});
+                    return strict_result(invocation,*strict);
                 }
                 if(integral_source&&!integral_source->finish(emitted_symbols,lowering,lowering.program(),
                                                             integer_operations,pairs->integral,*strict)) {
@@ -4357,6 +4431,14 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 for(const auto& call:array_view_calls)view_owners.insert(call.owner);
                 std::size_t provisional_cells=0;
                 for(const auto& o:object_slots) {
+                    if(byte_source) {
+                        auto& locals=byte_source->locals;
+                        const auto it=locals.find(o.variable);
+                        if(it==locals.end()||it->second.body!=o.body||it->second.slot!=o.slot)
+                            object_error("byte local differs from its exact initializer destination");
+                        else locals.erase(it);
+                        continue;
+                    }
                     if(invocation.provisional_runtime&&o.variable==provisional_source.private_cell) {
                         const auto f=emitted_entities.find(provisional_source.function);
                         const auto sym=emitted_symbols.find(provisional_source.function);
@@ -4554,6 +4636,8 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                     }
                     objects.erase(it);
                 }
+                if(byte_source&&!byte_source->locals.empty())
+                    object_error("byte local lost its lowering slot");
                 if(invocation.provisional_runtime&&provisional_cells!=1)
                     object_error("provisional allocation did not lower one checked private lexical cell");
                 for(const auto& call:array_view_calls) {
@@ -5453,10 +5537,10 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             check_strict_initialization(program,sources.begin->name,strict,strict_objects,mutable_regions,strict_pairs,invocation.ownership);
             if(strict.source_accepted())check_strict_integer_functions(program,sources.begin->name,strict,integer_functions,strict_objects);
             if (!strict.source_accepted()) return strict_result(invocation,strict);
-            if(strict.integral.source_functions) {
-                const auto& arithmetic=strict_pairs.integral.abi;
+            if(strict.integral.source_functions||strict.byte_unit.source_functions) {
+                const auto& arithmetic=strict.byte_unit.source_functions?strict_pairs.bytes.abi:strict_pairs.integral.abi;
                 if(arithmetic.functions.size()!=strict.functions) {
-                    strict.findings.push_back({"CXN0001","incomplete integral ABI owners",input->name,0,0,true});
+                    strict.findings.push_back({"CXN0001","incomplete dispatch ABI owners",input->name,0,0,true});
                     return strict_result(invocation,strict);
                 }
                 stats.arithmetic_abi=&arithmetic;
@@ -5699,6 +5783,8 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
                     message+=" at "+std::string(object.symbol_name(machine.object_symbol))+" byte "+std::to_string(machine.offset);
                 return fail(message);
             }
+            if(strict.byte_unit.source_functions&&!record_byte_machine(object,stats,machine,strict))
+                return fail("physical byte unit differs from its checked LowIR and ABI");
             if(strict.integral.source_functions) {
                 auto& out=strict.integral;
                 out.machine_functions=machine.arithmetic_functions;
@@ -5762,7 +5848,7 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             if(!strict_constant_objects(object,strict))
                 return fail("constant differs from placed read-only definition");
             native::object::ObjectFile readback;
-            const bool constants=!strict.inline_tags.empty()||!strict.inline_constants.empty()||!strict.private_masks.empty()||!strict.private_unsigned.empty();
+            const bool constants=strict.byte_unit.source_functions||!strict.inline_tags.empty()||!strict.inline_constants.empty()||!strict.private_masks.empty()||!strict.private_unsigned.empty();
             if(!strict_elf_roundtrip(object,image,error,constants?&readback:nullptr))
                 return fail("native ELF verification failed: "+error);
             if(!strict_constant_objects(readback,strict))

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "driver/native_strict_byte_ledger.h"
 #include "driver/native_output_transaction.h"
 #include "driver/native_grouped_expected_ownership.hpp"
 #include "support/json_string.h"
@@ -337,6 +338,32 @@ struct NativeStrictReport {
         bool verified=false;
         bool operator==(const IntegralSummary&) const=default;
     } integral;
+    NativeByteLedger byte_unit;
+    bool byte_unit_source_proved() const {
+        const auto& g=byte_unit;
+        if(!g.source_functions)return g==NativeByteLedger{};
+        return !provisional_runtime&&!empty_translation_unit&&!pair.functions&&!integral.source_functions&&
+            inline_tags.empty()&&inline_constants.empty()&&private_masks.empty()&&
+            g.source_functions<64&&g.source_functions+1==functions&&functions==g.lowir_functions&&
+            g.source_inputs+7==g.lowir_inputs&&g.source_aggregates&&g.source_aggregates==g.lowir_aggregate_calls&&
+            g.source_calls+g.source_aggregates==g.lowir_calls&&g.source_switches==g.lowir_switches&&
+            g.source_cases==g.lowir_cases&&g.source_literals&&g.source_literals==g.lowir_literals&&
+            g.lowir_literal_bytes<=65536&&g.lowir_literal_bytes>=2*g.lowir_literals&&
+            g.source_returns>=g.source_functions&&g.lowir_returns>=g.source_returns+1&&
+            g.lowir_field_writes==6&&g.lowir_record_calls&&g.lowir_record_calls==g.lowir_copies&&
+            g.lowir_field_reads>=g.lowir_copies;
+    }
+    bool byte_unit_machine_proved() const {
+        const auto& g=byte_unit;
+        if(!g.source_functions)return g==NativeByteLedger{};
+        return g.verified&&g.machine_functions==g.lowir_functions&&g.machine_functions==machine_functions&&
+            !machine_pruned_functions&&g.machine_groups&&g.machine_groups<=g.source_functions&&
+            g.machine_calls==g.lowir_calls&&g.machine_calls==abi_calls&&g.machine_literals==g.lowir_literals&&
+            g.machine_literal_bytes==g.lowir_literal_bytes&&g.machine_functions==g.functions.size()&&
+            g.machine_calls+g.machine_literals==g.references.size()&&!g.literals.empty()&&
+            abi_parameter_checks==g.lowir_inputs+g.lowir_arguments&&
+            abi_stack_arguments==g.lowir_aggregate_calls+1;
+    }
     bool integral_source_proved() const {
         const auto& g=integral;
         if(!g.source_functions)return g==IntegralSummary{};
@@ -415,7 +442,7 @@ struct NativeStrictReport {
             !machine_relocation_checks && !machine_branch_checks && !abi_functions &&
             !abi_symbol_checks && !abi_calls && !abi_return_checks && !provisional_runtime;
     }
-    bool source_accepted() const { return findings.empty() && integral_source_proved() && pair_source_proved() && (empty_translation_unit ? empty_source_proved() : functions != 0) &&
+    bool source_accepted() const { return findings.empty() && byte_unit_source_proved() && integral_source_proved() && pair_source_proved() && (empty_translation_unit ? empty_source_proved() : functions != 0) &&
         initialized_functions == functions &&
         ((!dormant_search_functions&&!dormant_search_edges&&!dormant_search_not_lowered)||
          (!empty_translation_unit&&dormant_search_functions==8&&dormant_search_edges==5&&dormant_search_not_lowered==8)) &&
@@ -424,7 +451,7 @@ struct NativeStrictReport {
          (!empty_translation_unit&&dormant_text_functions==3&&dormant_text_tables==2&&dormant_text_calls==4&&
           dormant_text_literals>=7&&dormant_text_literals<=195&&dormant_text_not_lowered==3&&
           dormant_text_tables_not_lowered==2&&dormant_text_callees_not_lowered==2)) &&
-        functions + constant_only_functions + unused_inline_enum_functions == source_functions_checked + (integral.source_functions?1u:0u) &&
+        functions + constant_only_functions + unused_inline_enum_functions == source_functions_checked + (integral.source_functions||byte_unit.source_functions?1u:0u) &&
         validated_lowir && cfg_nodes >= functions && cfg_work_steps >= cfg_nodes &&
         (!object_memory_regions || ((object_layout_checks||array_layout_checks) && (object_lifetime_checks||array_lifetime_checks))) &&
         union_physical_regions<=union_lifetime_checks &&
@@ -447,7 +474,7 @@ struct NativeStrictReport {
         tls_address_checks==tls_lowir_reads+tls_lowir_writes &&
         byte_read_checks<=array_read_checks && byte_write_checks<=array_write_checks &&
         byte_physical_regions<=array_physical_regions; }
-    bool checked_body_and_object() const { return integral_machine_proved() && pair_machine_proved() && !unexpected_lowir_pending && !expected_provider_preopt_pending &&
+    bool checked_body_and_object() const { return byte_unit_machine_proved() && integral_machine_proved() && pair_machine_proved() && !unexpected_lowir_pending && !expected_provider_preopt_pending &&
         ((!unexpected_lowir_plans&&!unexpected_machine_verified&&!unexpected_machine_functions)||
          (unexpected_machine_verified&&unexpected_lowir_plans==1&&unexpected_lowir_regions==4&&
           unexpected_lowir_loads==2&&unexpected_lowir_stores==2&&unexpected_lowir_getter_reads==2&&unexpected_lowir_compares==2&&
@@ -628,6 +655,7 @@ struct NativeStrictReport {
             out << ",\"unsupported\":" << (d.unsupported?"true":"false") << "}\n";
         }
         out << "{\"kind\":\"summary\",\"functions\":" << functions;
+        byte_unit.write(out);
         if(integral.source_functions)out
             << ",\"integralSourceFunctions\":" << integral.source_functions
             << ",\"integralSourceInputs\":" << integral.source_inputs

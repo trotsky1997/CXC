@@ -1365,6 +1365,7 @@ class Check {
 #include "sema/native_strict_mask.inc"
 #include "sema/native_strict_integral_source.inc"
 #include "sema/native_strict_value_selector.inc"
+#include "sema/native_strict_byte_source.inc"
     bool static_scalar_class(const ClassDecl& decl) {
         const auto& spec=decl.specifier;
         const auto* written=spec.kind==DeclSpecKind::Class?spec.class_specifier:nullptr;
@@ -3700,6 +3701,7 @@ public:
         prepare_grouped_caller_runtime();
         prepare_integral_graph();
         prepare_selectors();
+        prepare_byte_graph();
         for(std::size_t index=0;index<order_.size();++index) {
             if(exhausted_)break;
             const auto* f=order_[index];
@@ -3738,6 +3740,11 @@ public:
                 continue;
             }
             if(out_.findings.empty()&&grouped_caller_function_source(f,definition))continue;
+            if(out_.bytes.record) {
+                if(!byte_body(f,definition))
+                    unknown(definition.loc,"byte record graph lacks a complete typed source body");
+                continue;
+            }
             if(out_.integral.record&&!f->is_inline) {
                 if(!integral_body(f,definition))
                     unknown(definition.loc,"integral graph lacks a complete typed body and exclusive output proof");
@@ -3793,6 +3800,7 @@ public:
         for(const auto& tls:out_.checked_tls)if(!tls.reads&&!tls.writes)
             unknown(UINT32_MAX,"private TLS declaration lacks a direct checked access");
         check_inert_demands();
+        finish_byte_graph();
         deny_cycles();
         finish_grouped_provider_runtime();
         finish_grouped_caller_runtime();
@@ -3917,8 +3925,11 @@ bool MayObserveUnexpectedLocalSource(const syntax::TranslationUnit& tree,const S
     }
     return false;
 }
-NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,const NativeAllocationRoleSource* allocation_role) {
-    return Check(graph,edition,analyzer,summaries,allocation_role).run(tree,builtin_begin,builtin_end);
+NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit& tree,uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,const NativeStrictSummarySet* summaries,const NativeAllocationRoleSource* allocation_role,bool byte_pipeline) {
+    auto result=Check(graph,edition,analyzer,summaries,allocation_role).run(tree,builtin_begin,builtin_end);
+    if(result.bytes.record&&!byte_pipeline&&result.findings.empty())
+        result.findings.push_back({"CXN0001","byte record source checked; physical proof required",UINT32_MAX,true});
+    return result;
 }
 NativeStrictScopeResult CheckNativeStrictGroupedDeclarations(const syntax::TranslationUnit& tree,
     uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph& graph,unsigned edition,Analyzer& analyzer,

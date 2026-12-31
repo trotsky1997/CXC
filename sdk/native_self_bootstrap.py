@@ -422,7 +422,7 @@ def checked_integral_evidence(s):
             g["MachineCopies"]+g["MachineOutputCopies"]==g["LowIRCopies"])
 
 
-def _integral_code(code):
+def _integral_code(code,*,packed=False):
     """Walk fixed O0 Course forms. No byte search for E8 or table opcodes.
 
     This cross-check cannot recover MIR operands or prove source guards.
@@ -447,11 +447,16 @@ def _integral_code(code):
         check(len(ops)<32768)
         pos=at
         op=take(1)
+        half=packed and op==0x66
+        if half:
+            op=take(1)
         rex=op if 0x40<=op<=0x4f else 0
         if rex:
             op=take(1)
         if op==15:
             op=0xf00|take(1)
+        if half:
+            check(op==0x89 and rex==0x44)
         reg=base=mode=-1
         d=0
         if 0x50<=op<=0x5f or op in (0xc9,0xc3):
@@ -463,6 +468,10 @@ def _integral_code(code):
             d=take(1 if op<=0x7f or op==0xeb else 4,True)
             if op!=0xe8:
                 edges.append(at+d)
+        elif packed and op==0x8d and rex==0x48 and code[at:at+1]==b"\x05":
+            # A direct literal return carries one separate PC32 proof.
+            check(take(1)==5 and take(4)==0)
+            reg,base,mode=0,5,0
         elif op==0x8d and rex==0x4c and code[at:at+1]==b"\x1d":
             # cmpq $last, index ; ja fallback ; lea table(%rip),r11 ;
             # movslq (r11,index,4),r10 ; add r11,r10 ; jmp *r10
@@ -486,15 +495,22 @@ def _integral_code(code):
             entries+=last+1
         else:
             check(op in (1,9,0x21,0x29,0x31,0x33,0x39,0x80,0x81,0x83,0x84,0x85,0x88,0x89,
-                         0x8b,0x8d,0xc7,0xd3,0xf7,0xf10,0xf11,0xfaf,0xfb6) or 0xf90<=op<=0xf9f)
+                         0x8b,0x8d,0xc7,0xd3,0xf7,0xf10,0xf11,0xfaf,0xfb6) or 0xf90<=op<=0xf9f or
+                  packed and op in (0xfb7,0xc1,0xc6))
             rm=take(1)
             mode,reg,base=rm>>6,((rm>>3)&7)+2*(rex&4),(rm&7)+8*(rex&1)
             if mode!=3:
                 check(mode or base&7!=5)
                 if base&7==4:
-                    check(base==12 and take(1)==0x24)
+                    check((base==12 or packed and base==4 and op==0x88 and rex==0x44 and
+                           reg==11 and not mode) and take(1)==0x24)
                 if mode:
                     d=take(1 if mode==1 else 4,True)
+            if op==0xc6:
+                check(reg==0 and mode in (1,2) and base==5 and not rex)
+                take(1)
+            if op==0xc1:
+                check(rex==0x49 and mode==3 and reg==4 and base==11 and take(1)==32)
             if op in (0x80,0x81,0x83,0xc7):
                 imm=take(1 if op in (0x80,0x83) else 4,True)
                 if mode==3:
@@ -520,7 +536,7 @@ def _integral_code(code):
     return ops,at,len(edges),tables,entries,padding
 
 
-def _integral_debug(sections,labels,symbols,name_of,read,functions,helper,proof):
+def _integral_debug(sections,labels,symbols,name_of,read,functions,helper,proof,*,extra_text=0):
     """Reconcile the line-only DWARF fixups separately from text calls.
 
     The source functions each have one line program, one DIE and one
@@ -530,7 +546,7 @@ def _integral_debug(sections,labels,symbols,name_of,read,functions,helper,proof)
     wanted={b".debug_"+k for k in (b"line",b"info",b"str",b"abbrev",b"ranges")}
     rows=list(struct.iter_unpack("<IBBHQQ",symbols))
     debug={i:key for i,key in enumerate(labels) if key.startswith(b".debug_")}
-    external=proof["machineRelocationChecks"]-proof["abiCalls"]
+    external=proof["machineRelocationChecks"]-proof["abiCalls"]-extra_text
     if not debug:
         return not external and not any(k.startswith(b".rela.debug_") for k in labels)
     if len(debug)!=5 or set(debug.values())!=wanted:
@@ -750,6 +766,337 @@ def _integral_machine_elf(sections,labels,symbols,name_of,read,s):
             branches==s["machineBranchChecks"] and all(s["integral"+k]==v for k,v in counts.items()))
 
 
+# Generated helper: receive a pointer, five register bytes and the sixth
+# stack byte. The only stores through the receiver cover offsets 0..5.
+BYTE_UNIT_LEAF=bytes.fromhex(
+    "55 48 89 e5 48 83 ec 10 0f b6 45 10 88 45 f8 40 88 37 88 57 01 88 4f "
+    "02 44 88 47 03 44 88 4f 04 44 0f b6 5d f8 44 88 5f 05 c9 c3")
+BYTE_UNIT_FIELDS=(
+    "SourceFunctions SourceInputs SourceCalls SourceAggregates SourceLiterals SourceReturns SourceSwitches SourceCases "
+    "LowIRFunctions LowIRInputs LowIRCalls LowIRArguments LowIRAggregateCalls LowIRRecordCalls LowIRCopies "
+    "LowIRReturns LowIRSwitches LowIRCases LowIRBranches LowIRLiterals LowIRLiteralBytes LowIRFieldReads LowIRFieldWrites "
+    "MachineFunctions MachineCalls MachineGroups MachineLiterals MachineLiteralBytes").split()
+
+
+def _checked_byte_evidence(s):
+    fields={k[8:] for k in s if k.startswith("byteUnit")}
+    if (fields!={*BYTE_UNIT_FIELDS,"PhysicalVerified","Functions","Literals","References"} or
+            s["byteUnitPhysicalVerified"] is not True or not checked_pair_evidence(s) or any(k.startswith(("integral","pair")) or
+            k in ("emptyTranslationUnit","emptyLowIR","emptyObject","inlineConstants","inlineTags","privateMasks")
+            for k in s)):
+        return False
+    common=("functions initializedFunctions sourceFunctionsChecked constantOnlyFunctions abiCalls abiFunctions "
+            "abiParameterChecks abiReturnChecks abiRegisterArguments abiStackArguments abiStackArgumentBytes "
+            "abiSymbolChecks machineFunctions machinePrunedFunctions machineInstructions machineCodeBytes "
+            "machineBranchChecks machineRelocationChecks machineMirInstructions objectCallChecks").split()
+    g={k:s["byteUnit"+k] for k in BYTE_UNIT_FIELDS}
+    if any(type(x) is not int or x<0 for x in [*g.values(),*(s.get(k) for k in common)]):
+        return False
+    unused=s.get("unusedInlineEnumFunctions",0)
+    f=g["SourceFunctions"]
+    c=g["LowIRCalls"]
+    r=g["LowIRLiterals"]
+    a=g["SourceAggregates"]
+    if not (type(unused) is int and unused>=0 and 0<f<64 and
+            f+1==g["LowIRFunctions"]==g["MachineFunctions"]==s["functions"]==s["initializedFunctions"]==
+            s["abiFunctions"]==s["abiSymbolChecks"]==s["machineFunctions"] and not s["machinePrunedFunctions"] and
+            s["sourceFunctionsChecked"]==f+s["constantOnlyFunctions"]+unused and
+            f<=g["SourceInputs"]<=6*f and g["SourceInputs"]+7==g["LowIRInputs"] and
+            0<a==g["LowIRAggregateCalls"] and c==g["SourceCalls"]+a==s["abiCalls"]==g["MachineCalls"] and
+            c+6*a<=g["LowIRArguments"]<=6*c+a and g["LowIRInputs"]+g["LowIRArguments"]==
+            s["abiParameterChecks"]==s["abiStackArguments"]+s["abiRegisterArguments"] and
+            s["abiStackArguments"]==a+1 and s["abiStackArgumentBytes"]==8*(a+1) and
+            f<=g["SourceReturns"] and g["SourceReturns"]+1<=s["abiReturnChecks"]-c-f-1<=g["LowIRReturns"] and
+            g["SourceSwitches"]==g["LowIRSwitches"]<=g["SourceCases"]==g["LowIRCases"] and
+            g["LowIRBranches"]<=s["machineMirInstructions"] and
+            0<g["LowIRRecordCalls"]==g["LowIRCopies"]<=g["LowIRFieldReads"] and
+            g["LowIRFieldWrites"]==6 and 0<g["MachineGroups"]<=f and
+            0<g["SourceLiterals"]==r==g["MachineLiterals"] and
+            2*r<=g["MachineLiteralBytes"]==g["LowIRLiteralBytes"]<=65536 and
+            c+r<=32768 and s["machineRelocationChecks"]-c-r in (0,6*f+5)):
+        return False
+    functions,literals,refs=(s["byteUnit"+k] for k in ("Functions","Literals","References"))
+    return (all(isinstance(x,list) for x in (functions,literals,refs)) and
+            len(functions)==f+1 and 0<len(literals)<=r and len(refs)==c+r)
+
+
+def _byte_ledger(s):
+    def name(key):
+        if not isinstance(key,str) or not key or "\0" in key or len(key)>1024:
+            raise ValueError("invalid machine symbol")
+        result=key.encode("utf-8")
+        if len(result)>1024:
+            raise ValueError("long machine symbol")
+        return result
+    def payload(row,limit):
+        text=row["hex"]
+        if (not isinstance(text,str) or not 0<len(text)<=2*limit or len(text)%2 or
+                not re.fullmatch("[a-f0-9]+",text)):
+            raise ValueError("invalid byte ledger")
+        return bytes.fromhex(text)
+    names={}
+    for row in s["byteUnitFunctions"]:
+        if (not isinstance(row,dict) or set(row)!={"name","binding","hex"} or
+                type(row["binding"]) is not int or row["binding"] not in (0,1,2)):
+            raise ValueError("invalid byte function")
+        key=name(row["name"])
+        if key in names:
+            raise ValueError("duplicate byte function")
+        names[key]=(2+16*row["binding"],payload(row,1<<20))
+    for row in s["byteUnitLiterals"]:
+        if not isinstance(row,dict) or set(row)!={"name","hex"}:
+            raise ValueError("invalid byte literal")
+        key=name(row["name"])
+        raw=payload(row,4097)
+        if key in names or len(raw)<2 or raw[-1] or b"\0" in raw[:-1]:
+            raise ValueError("duplicate or unterminated byte literal")
+        names[key]=(1,raw)
+    sites={}
+    for row in s["byteUnitReferences"]:
+        if (not isinstance(row,dict) or set(row)!={"owner","offset","target","type"} or
+                type(row["type"]) is not int or row["type"] not in (2,4) or
+                type(row["offset"]) is not int or not 0<row["offset"]<1<<20):
+            raise ValueError("invalid byte relocation")
+        site=(name(row["owner"]),row["offset"])
+        if site in sites:
+            raise ValueError("duplicate byte relocation")
+        sites[site]=(name(row["target"]),row["type"])
+    return names,sites
+
+
+def _byte_sections(sections,labels,read,proof,tab,strings,shstr):
+    """Admit one writer dialect. Groups belong to a specific weak body
+    and must contain its relocation section whenever that section exists.
+    """
+    groups={}
+    reloc={}
+    texts=set()
+    pool=stack=None
+    for i,(_,kind,flags,addr,off,n,link,info,align,ent) in enumerate(sections):
+        if i==0:
+            continue
+        label=labels[i]
+        if addr or not align or off%align:
+            raise ValueError("invalid byte section layout")
+        if i==tab:
+            if label!=b".symtab" or flags or align!=8:
+                raise ValueError("invalid byte symbol table")
+        elif i in (strings,shstr):
+            if (label!=(b".strtab" if i==strings else b".shstrtab") or
+                    (kind,flags,link,info,align,ent)!=(3,0,0,0,1,0)):
+                raise ValueError("invalid byte strings")
+        elif label==b".note.GNU-stack":
+            if stack or (kind,flags,n,link,info,align,ent)!=(1,0,0,0,0,1,0):
+                raise ValueError("invalid stack note")
+            stack=i
+        elif label==b".rodata":
+            if pool or (kind,flags,link,info,align,ent)!=(1,2,0,0,4,0) or not n:
+                raise ValueError("invalid byte constant pool")
+            pool=i
+        elif label==b".text":
+            if (kind,link,info,align,ent)!=(1,0,0,16,0) or flags not in (6,0x206) or not n:
+                raise ValueError("invalid byte text")
+            texts.add(i)
+        elif label==b".group":
+            if ((kind,flags,link,align,ent)!=(17,0,tab,4,4) or n not in (8,12) or
+                    not info or info in groups):
+                raise ValueError("invalid byte group")
+            groups[info]=struct.unpack("<"+"I"*(n//4),read(off,n))
+        elif label in (b".rela.text",b".rela.debug_line",b".rela.debug_info",b".rela.debug_ranges"):
+            if (kind!=4 or link!=tab or not 0<info<len(sections) or label!=b".rela"+labels[info] or
+                    align!=8 or ent!=24 or not n or n%24 or n>24*proof["machineRelocationChecks"] or
+                    flags!=(0x40|(sections[info][2]&0x200))):
+                raise ValueError("invalid byte relocation section")
+            if label==b".rela.text":
+                if info in reloc:
+                    raise ValueError("multiple relocation sections for text")
+                reloc[info]=i
+        elif label not in (b".debug_line",b".debug_info",b".debug_str",b".debug_abbrev",b".debug_ranges"):
+            raise ValueError("unexpected byte object section")
+    if (not stack or not pool or len(groups)!=proof["byteUnitMachineGroups"] or
+            len(texts)!=len(groups)+1 or not reloc.keys()<=texts):
+        raise ValueError("missing byte sections")
+    return groups,reloc,texts,pool
+
+
+def _byte_packing(raw,ops):
+    # A single load of an eightbyte from the six-byte local crosses its
+    # lifetime extent. Require 4+2 bytes from that same frame object.
+    for j in range(3,len(ops)):
+        pos,op,rex,reg,base,mode,d=ops[j]
+        if (op,rex,reg,base,mode)!=(9,0x4c,11,0,3):
+            continue
+        low,high,shift=ops[j-3:j]
+        if (low[1:6]==(0x8b,0,0,5,1) and -128<=low[6]<=-6 and
+                high[1:6]==(0xfb7,0x44,11,5,1) and high[6]==low[6]+4 and
+                raw[shift[0]:pos]==b"\x49\xc1\xe3\x20" and
+                all(0x58<=o[1]<=0x5f or o[1] in (0xc9,0xc3) for o in ops[j+1:])):
+            return True
+    return False
+
+
+def _byte_materialized(raw,ops,j):
+    # The call result is already a register. Its spill is a full word,
+    # but the copy into the C++ object must write only 4+2 owned bytes.
+    if len(ops)-j<=5:
+        return False
+    save,low,put,high,tail=ops[j+1:j+6]
+    return (save[1:6]==(0x89,0x48,0,5,1) and low[1:6]==(0x8b,0x44,11,5,1) and
+            put[1:6]==(0x89,0x44,11,5,1) and high[1:6]==(0xfb7,0x44,11,5,1) and
+            tail[1:6]==(0x89,0x44,11,5,1) and raw[tail[0]]==0x66 and raw[put[0]]!=0x66 and
+            save[6]==low[6]==high[6]-4 and put[6]==tail[6]-4 and save[6]<=-8 and put[6]<=-6 and
+            (save[6]+8<=put[6] or put[6]+6<=save[6]))
+
+
+def _byte_code_sites(functions):
+    sites={}
+    instructions=code_bytes=branches=0
+    for index,(sec,start,key,raw) in functions.items():
+        ops,n,edges,tables,_,_=_integral_code(raw,packed=True)
+        instructions+=len(ops)+3*tables
+        code_bytes+=n
+        branches+=edges
+        for j,(pos,op,rex,reg,base,mode,d) in enumerate(ops):
+            if op==0xe8:
+                if d:
+                    raise ValueError("non-relocated byte call")
+                sites[(sec,start+pos+1)]=(index,key,pos+1,4,j,ops)
+                branches+=1
+            elif op==0x8d and (rex,reg,base,mode)==(0x48,0,5,0):
+                after=ops[j+1]
+                if not (j+1==len(ops)-2 or after[1] in (0xe9,0xeb) and
+                        ops[j+2][0]+after[6]==ops[-2][0]):
+                    raise ValueError("not a direct literal return")
+                sites[(sec,start+pos+3)]=(index,key,pos+3,2,j,ops)
+    return sites,instructions,code_bytes,branches
+
+
+def _byte_machine_elf(sections,labels,symbols,name_of,read,s,wanted,tab,first,strings,shstr):
+    names,references=_byte_ledger(s)
+    if (not wanted or names.keys()&wanted.keys() or len(symbols)//24>len(names)+len(wanted)+6 or
+            any(width!=4 or not local for width,_,local in wanted.values())):
+        return False
+    groups,reloc,texts,pool=_byte_sections(sections,labels,read,s,tab,strings,shstr)
+    functions={}
+    literals={}
+    seen=set()
+    spans={i:[] for i in [pool,*texts]}
+    helper=None
+    for index,(name,info,other,section,addr,n) in enumerate(struct.iter_unpack("<IBBHQQ",symbols)):
+        if not index:
+            continue
+        if not 0<section<len(sections) or other or (index<first)!=(info>>4==0):
+            return False
+        if labels[section].startswith(b".debug_"):
+            if (name,info,addr,n)!=(0,3,0,0):
+                return False
+            continue
+        key=name_of(name)
+        if key in seen or not key or not n or addr+n>sections[section][5]:
+            return False
+        seen.add(key)
+        if key in wanted:
+            expected=(1,wanted[key][1].to_bytes(4,"little"))
+            if addr%4:
+                return False
+        elif key in names:
+            expected=names[key]
+        else:
+            return False
+        if (info!=expected[0] or len(expected[1])!=n or section not in spans or
+                read(sections[section][4]+addr,n)!=expected[1]):
+            return False
+        spans[section].append((addr,addr+n))
+        if section==pool:
+            if info!=1:
+                return False
+            if key in names:
+                literals[index]=(key,n)
+            continue
+        if info not in (2,0x12,0x22) or addr%16 or n<6:
+            return False
+        raw=expected[1]
+        if info==2:
+            if helper is not None or raw!=BYTE_UNIT_LEAF:
+                return False
+            helper=index
+        elif raw==BYTE_UNIT_LEAF:
+            return False
+        if info==0x22:
+            members=(1,section,reloc[section]) if section in reloc else (1,section)
+            if (sections[section][2]!=0x206 or addr or n!=sections[section][5] or
+                    groups.pop(index,None)!=members):
+                return False
+        elif sections[section][2]!=6:
+            return False
+        functions[index]=(section,addr,key,raw)
+    if groups or helper is None or seen!=names.keys()|wanted.keys():
+        return False
+    for section,parts in spans.items():
+        base,end=sections[section][4:6]
+        previous=0
+        for start,stop in sorted(parts):
+            if not 0<=start-previous<(1 if section==pool else 16):
+                return False
+            if start!=previous and read(base+previous,start-previous)!=b"\xcc"*(start-previous):
+                return False
+            previous=stop
+        if not parts or previous!=end:
+            return False
+    if not _integral_debug(sections,labels,symbols,name_of,read,functions,helper,s,
+                           extra_text=s["byteUnitMachineLiterals"]):
+        return False
+    sites,n,code,branches=_byte_code_sites(functions)
+    if (n!=s["machineInstructions"] or code!=s["machineCodeBytes"] or
+            branches!=s["machineBranchChecks"] or len(sites)!=len(references)):
+        return False
+    used=set()
+    aggregates=set()
+    calls=[]
+    generated=literal_bytes=0
+    for section,table in reloc.items():
+        previous=0
+        for at,binding,addend in struct.iter_unpack("<QQq",read(*sections[table][4:6])):
+            if addend!=-4 or at<previous or (section,at) not in sites:
+                return False
+            previous=at+4
+            target,kind=binding>>32,binding&0xffffffff
+            caller,key,offset,expected,j,ops=sites.pop((section,at))
+            if kind!=expected:
+                return False
+            if kind==2:
+                if target not in literals:
+                    return False
+                name,width=literals[target]
+                used.add(target)
+                literal_bytes+=width
+            else:
+                if target not in functions or caller==target:
+                    return False
+                name=functions[target][2]
+                calls.append((caller,target,j,ops))
+                if target==helper:
+                    raw=functions[caller][3]
+                    if (raw[offset-5:offset-1]!=b"\x44\x88\x1c\x24" or
+                            raw[offset+4:offset+8]!=b"\x48\x83\xc4\x10"):
+                        return False
+                    generated+=1
+                    aggregates.add(caller)
+                    if not _byte_packing(raw,ops):
+                        return False
+            if references.pop((key,offset),None)!=(name,kind):
+                return False
+    copied=0
+    for caller,target,j,ops in calls:
+        if target in aggregates:
+            if not _byte_materialized(functions[caller][3],ops,j):
+                return False
+            copied+=1
+    return (not sites and not references and used==set(literals) and len(calls)==s["abiCalls"] and
+            generated==s["byteUnitSourceAggregates"] and copied==s["byteUnitLowIRCopies"] and
+            literal_bytes==s["byteUnitMachineLiteralBytes"])
+
+
 def inline_constant_elf(stream,sections,proof):
     """Bind scalar and mask claims to the actual, bounded ET_REL tables."""
     try:
@@ -840,6 +1187,10 @@ def _constant_elf(stream,sections,proof):
     symbols=read(offset,length)
     if any(symbols[:24]):
         return False
+    if any(k.startswith("byteUnit") for k in proof):
+        return (_checked_byte_evidence(proof) and
+                _byte_machine_elf(sections,section_names,symbols,lambda name:string(names,name),read,proof,
+                                  wanted,tab,first_global,strings,shstr))
     groups={}
     seen=set()
     private=0
@@ -854,6 +1205,10 @@ def _constant_elf(stream,sections,proof):
         if (info==2 and key.startswith(b"@") and n==len(INTEGRAL_LEAF) and 0<section<nsec and
                 sections[section][2]&4 and addr+n<=sections[section][5] and
                 read(sections[section][4]+addr,n)==INTEGRAL_LEAF and "integralPhysicalVerified" not in proof):
+            return False
+        if (info==2 and n==len(BYTE_UNIT_LEAF) and 0<section<nsec and
+                sections[section][2]&4 and addr+n<=sections[section][5] and
+                read(sections[section][4]+addr,n)==BYTE_UNIT_LEAF):
             return False
         if key not in wanted:
             # Omission of the entire list must not hide a real object.
@@ -956,7 +1311,7 @@ def physical_elf(path,proof,*,executable=False):
         if proof.get("emptyObject") is True:
             constants={"inlineConstants","inlineConstantsVerified","privateMasks","privateMasksVerified","privateUnsigned","privateUnsignedVerified",
                        "inlineTags","inlineTagsVerified"}
-            return (not constants.intersection(proof) and not any(k.startswith("integral") for k in proof)
+            return (not constants.intersection(proof) and not any(k.startswith(("integral","byteUnit")) for k in proof)
                     and checked_pair_evidence(proof) and empty_elf(stream,h,size))
         stream.seek(struct.unpack_from("<Q",h,40)[0])
         text=0
@@ -1012,7 +1367,8 @@ def checked_evidence(policy,s,diag,dep,source,obj):
                             "abiStackArguments abiStackArgumentBytes").split()
         if unused or not all(s.get(k) is True for k in empty) or any(type(s[k]) is not int or s[k]!=0 for k in zero):
             return False
-    elif (s["functions"]!=s["initializedFunctions"] or s["sourceFunctionsChecked"]!=s["functions"]+s["constantOnlyFunctions"]+unused-int("integralPhysicalVerified" in s) or
+    elif (s["functions"]!=s["initializedFunctions"] or s["sourceFunctionsChecked"]!=s["functions"]+
+            s["constantOnlyFunctions"]+unused-int("integralPhysicalVerified" in s or "byteUnitPhysicalVerified" in s) or
             not s["cfgWorkSteps"]>=s["cfgNodes"]>=s["functions"]>=s["machineFunctions"]>0 or
             s["abiFunctions"]!=s["machineFunctions"]+s["machinePrunedFunctions"] or
             s["abiSymbolChecks"]!=s["machineFunctions"] or not s["machineMirInstructions"] or

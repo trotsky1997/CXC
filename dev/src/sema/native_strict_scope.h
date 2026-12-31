@@ -43,6 +43,21 @@ struct NativeStrictCallEdge {const FunctionEntity* caller; const FunctionEntity*
 
 // Complete, same-graph definitions. Source and LowIR keep separate
 // identities; the driver joins them before the semantic unit expires.
+struct NativeStrictBytePlan {
+    const ClassEntity* record=nullptr;
+    std::vector<const DataMember*> fields;
+    std::vector<const Type*> enumerations;
+    std::vector<const FunctionEntity*> functions;
+    struct Call {const FunctionEntity* caller;const FunctionEntity* callee;const syntax::Expr* expression;};
+    struct Aggregate {const FunctionEntity* function;const syntax::Expr* expression;const ClassEntity* record;};
+    struct Local {const FunctionEntity* function;const VariableEntity* variable;const syntax::Expr* initializer;};
+    std::vector<Local> locals;
+    struct Literal {const FunctionEntity* function;const syntax::Expr* expression;std::string bytes;};
+    std::vector<Call> calls;
+    std::vector<Aggregate> aggregates;
+    std::vector<Literal> literals; // decoded payloads, excluding the terminating NUL
+    std::size_t inputs=0,outputs=0,switches=0,cases=0,returns=0,field_reads=0,selector_functions=0;
+};
 struct NativeStrictIntegralPlan {
     const ClassEntity* record=nullptr;
     const Type* enumeration=nullptr;
@@ -101,6 +116,7 @@ struct NativeStrictScopeResult
     std::vector<const FunctionEntity*> checked_pair_functions;
     std::vector<NativeStrictCallEdge> pair_calls;
     NativeStrictIntegralPlan integral;
+    NativeStrictBytePlan bytes;
     std::vector<const FunctionEntity*> checked_static_members;
     // An exact, closed family of checked but non-executable definitions.
     std::vector<const FunctionEntity*> dormant_searches;
@@ -217,7 +233,9 @@ bool MayObserveUnexpectedLocalSource(const syntax::TranslationUnit&,const Semant
 NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit&,
                                                uint32_t builtin_begin, uint32_t builtin_end, const SemanticGraph& graph, unsigned edition, Analyzer& analyzer,
                                                const NativeStrictSummarySet* summaries=nullptr,
-                                               const NativeAllocationRoleSource* allocation_role=nullptr);
+                                               const NativeAllocationRoleSource* allocation_role=nullptr,
+                                               // Only the driver joining this exact plan through machine proof.
+                                               bool byte_pipeline=false);
 NativeStrictScopeResult CheckNativeStrictUnexpectedSourceRules(const syntax::TranslationUnit&,
     uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph&,unsigned edition,Analyzer&,
     const NativeStrictUnexpectedPlan& exact,bool observe_lowir=false);

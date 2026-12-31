@@ -7,10 +7,17 @@
         const FunctionEntity* owner=nullptr;
         std::unordered_set<const Entity*> parameters;
         std::unordered_set<const FunctionEntity*> callees;
+        // Retain actual expressions if this producer becomes live. No
+        // declaration-only proof alone authorizes its runtime calls.
+        std::vector<NativeStrictBytePlan::Call> selected;
+        std::vector<NativeStrictBytePlan::Aggregate> aggregates;
+        std::unordered_set<const Type*> referenced_enums;
+        bool byte_compatible=true;
         unsigned expressions=0,calls=0,initializers=0;
     };
     std::unordered_set<const FunctionEntity*> selector_declarations_;
     std::unordered_map<const FunctionEntity*,Selector> selectors_;
+    std::unordered_map<const FunctionEntity*,Selector> live_selectors_;
     bool selector_record(const Type* t) const {
         return t&&!t->cv&&t->kind==TypeKind::Class&&inert_byte_records_.contains(ClassOf(t));
     }
@@ -29,6 +36,11 @@
         if(depth>64||!selector_node(row,e))return false;
         const auto* t=e->facts->type;
         const auto* raw=t->unqualified;
+        if(raw&&raw->kind==TypeKind::Enum)row.referenced_enums.insert(raw);
+        if(wide_unsigned(raw)||e->kind==ExprKind::Member||e->kind==ExprKind::Unary||e->kind==ExprKind::Paren||
+           (e->kind==ExprKind::Binary&&static_cast<const BinaryExpr*>(e)->op!=TokenKind::OP_EQ&&
+            static_cast<const BinaryExpr*>(e)->op!=TokenKind::OP_LOR&&
+            static_cast<const BinaryExpr*>(e)->op!=TokenKind::OP_LAND))row.byte_compatible=false;
         const auto* cv=e->facts->conversion;
         if(!raw||(!selector_type(raw)&&!int32(raw))||
            (t->cv&&(!namespace_constants_.contains(named(e))||t->cv!=kConst)))return false;
@@ -40,6 +52,7 @@
             if(!pair_standard(cv)||cv->argument||cv->constructor||!checked_type(cv->target)||
                !checked_type(cv->result)||cv->first!=first||!same_type(cv->target,cv->result))return false;
             const auto* target=cv->result;
+            if(wide_unsigned(target)||cv->rvalue_reference)row.byte_compatible=false;
             if(cv->second==ValueConversion::None) {
                 if(!same_type(target,raw))return false;
             } else {
@@ -61,6 +74,7 @@
             const auto* x=named(e);
             if(!x||e->facts->category!=ValueCategory::LValue||!same_type(t,x->type))return false;
             if(row.parameters.contains(x))return x->owner==row.owner->scope;
+            row.byte_compatible=false;
             return namespace_constants_.contains(x)&&uint32(raw)&&x->owner==row.owner->owner;
         }
         case ExprKind::Literal:{
@@ -117,6 +131,7 @@
                 if(!term(c.arguments[i])||!same_type(arithmetic_operand_type(c.arguments[i]),sig->params[i]))
                     return false;
             row.callees.insert(fn);
+            row.selected.push_back({row.owner,fn,e});
             ++row.calls;
             return true;
         }
@@ -159,6 +174,7 @@
                 field=field->next;
             }
             ++row.initializers;
+            row.aggregates.push_back({row.owner,list,parent});
             return !field;
         }
         default:return false;
@@ -237,6 +253,7 @@
             const auto& row=it->second;
             if(live.contains(f)) {
                 for(const auto* target:row.callees)live.insert(target);
+                live_selectors_.emplace(f,std::move(it->second));
                 selectors_.erase(f);
                 continue;
             }

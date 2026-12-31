@@ -406,6 +406,8 @@ RValue FunctionLowering::rvalue(const syntax::Expr& expr)
 			RValue pointer;
 			pointer.value = address(*e);
 			pointer.type = program_.pointer_type();
+			if (lowering_.integer_candidate_entities_ && e->kind == syntax::ExprKind::Literal)
+				integer_rule_operation(*e, pointer);
 			return pointer;
 		}
 		// A glvalue conditional read as a value selects the operands'
