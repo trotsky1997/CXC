@@ -1,7 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
-// The uninstantiated floating representation owns a dependent storage
-// choice. No actual load, bit conversion or call is permitted here.
+// Derive the storage choice in the primary. Any selected members
+// require their own typed body checks and closed dormant call graph.
+    struct BinaryMethods {
+        const ClassEntity* instance=nullptr;
+        const ClassEntity* choice=nullptr;
+        const VariableEntity* raw=nullptr;
+        const Type* number=nullptr;
+        const Type* storage=nullptr;
+        const FunctionEntity* methods[15]{};
+        const FunctionEntity* cast=nullptr;
+        unsigned traits=0;
+    };
     struct BinaryPattern {
+        const AliasTemplateEntity* alias=nullptr;
+        unsigned width_traits=0;
+        BinaryMethods instances[2];
+        const ClassEntity* rebound=nullptr;
+        const FunctionEntity* width=nullptr;
+        ViewSet checked_bits,selected;
+        std::vector<Analyzer::NativeFunctionUse> calls;
         const TemplateParameterEntity* parameter=nullptr;
         const Binding* bits=nullptr;
         const ClassEntity* choice=nullptr;
@@ -27,11 +44,21 @@
         ++binary_.requests;
         return true;
     }
+#include "sema/native_strict_decimal_binary_selected.inc"
     bool binary_instance(const SpecializationKey& key,const Entity* e) {
         if(e&&e==binary_.choice) {
             const auto* m=binary_.choice->templ;
             if(binary_.stored||key.primary!=m->pattern||key.count!=3||key.arguments!=m->arguments)return false;
             binary_.stored=true;
+        }
+        if(!rendering_.clients.empty()&&rounding_.binary) {
+            if(!binary_.choice||!binary_.choice->templ||!binary_.alias||!binary_.alias->head||
+               !binary_width_predicate(key,e))return false;
+            if(key.primary==bits_.cast||key.primary==bits_.width)return binary_bit_instance(key,e);
+            if(key.primary==binary_.choice->templ->pattern&&key.count==3&&key.arguments&&
+               same_type(key.arguments[1],expansion_.word)&&same_type(key.arguments[2],expansion_.wide)&&
+               key.arguments[0]&&key.arguments[0]->kind==TypeKind::Value)return binary_store(key,e);
+            if(key.primary==rounding_.binary&&e!=binary_.form)return binary_group(key,e);
         }
         if(!rounding_.binary||key.primary!=rounding_.binary)return true;
         if(!binary_.form||e!=binary_.form||binary_.seen||key.count!=1||key.arguments!=binary_.form->templ->arguments||
@@ -41,9 +68,11 @@
     }
     bool binary_finish() {
         return binary_.seen==(binary_.form!=nullptr)&&
-            (!rounding_.binary||(binary_.stored&&binary_.traits==3));
+            (!rounding_.binary||(binary_.stored&&binary_.traits==3))&&binary_calls_finish();
     }
     bool binary_variable(const SpecializationKey& key,const Entity* e) {
+        if(!rendering_.clients.empty()&&key.count==2&&key.arguments&&binary_index(key.arguments[0])<2)
+            return binary_same(key,e);
         if(!dormant_variable(key,e,2)||!same_type(key.arguments[0],binary_.parameter->type)||
            static_cast<const VariableEntity*>(e)->templ->specialization_repeats)return false;
         const auto* t=key.arguments[1];
@@ -135,6 +164,8 @@
            ph->expression!=args[0].expression||ph->expression_scope!=c->scope||!same_type(t,ph->type)||
            (ph->value_type&&!search_type(ph->value_type,SearchType::Bool)))return false;
         binary_.choice=choice;
+        binary_.alias=static_cast<const AliasTemplateEntity*>(alias->entity);
+        if(!binary_.alias->head)return false;
         binary_.bits=b;
         return true;
     }
@@ -218,21 +249,21 @@
         const auto* call=writer_call(e,0,nullptr);
         return f&&call&&unqualified_id(call->callee,f->name);
     }
-    bool binary_expression(const Expr* e,unsigned i) {
+    bool binary_expression(const Expr* e,unsigned i,const BinaryMethods* selected=nullptr) {
         using K=TokenKind;using P=Part;
         ExpansionFrame env{};
-        env.f=binary_.methods[i];
+        env.f=selected?selected->methods[i]:binary_.methods[i];
         switch(i) {
-        case 4:return expansion_expr(env,e,{K::OP_LSHIFT,P::BitOne,P::Fraction});
-        case 5:return expansion_expr(env,e,{K::OP_LSHIFT,P::BitOne,K::OP_MINUS,K::OP_STAR,"8",P::ByteSize,"1"});
-        case 6:return expansion_expr(env,e,{K::OP_MINUS,P::Sign,P::Implicit});
-        case 9:return expansion_expr(env,e,{K::OP_NE,K::OP_AMP,P::Raw,P::Sign,"0"});
-        case 10:return expansion_expr(env,e,{K::OP_AMP,P::Raw,P::Complement,P::Sign});
-        case 11:return expansion_expr(env,e,{P::ToInt,K::OP_RSHIFT,P::MagnitudeCall,P::Fraction});
-        case 12:return expansion_expr(env,e,{K::OP_LT,P::MagnitudeCall,P::Infinity});
-        case 13:return expansion_expr(env,e,{K::OP_BOR,K::OP_AMP,P::Raw,K::OP_MINUS,P::Implicit,"1",
+        case 4:return binary_rule(env,e,selected,{K::OP_LSHIFT,P::BitOne,P::Fraction});
+        case 5:return binary_rule(env,e,selected,{K::OP_LSHIFT,P::BitOne,K::OP_MINUS,K::OP_STAR,"8",P::ByteSize,"1"});
+        case 6:return binary_rule(env,e,selected,{K::OP_MINUS,P::Sign,P::Implicit});
+        case 9:return binary_rule(env,e,selected,{K::OP_NE,K::OP_AMP,P::Raw,P::Sign,"0"});
+        case 10:return binary_rule(env,e,selected,{K::OP_AMP,P::Raw,P::Complement,P::Sign});
+        case 11:return binary_rule(env,e,selected,{P::ToInt,K::OP_RSHIFT,P::MagnitudeCall,P::Fraction});
+        case 12:return binary_rule(env,e,selected,{K::OP_LT,P::MagnitudeCall,P::Infinity});
+        case 13:return binary_rule(env,e,selected,{K::OP_BOR,K::OP_AMP,P::Raw,K::OP_MINUS,P::Implicit,"1",
                                             P::Select,P::BinaryExponent,P::Implicit,"0"});
-        case 14:return expansion_expr(env,e,{K::OP_MINUS,K::OP_MINUS,
+        case 14:return binary_rule(env,e,selected,{K::OP_MINUS,K::OP_MINUS,
                                             P::Select,P::BinaryExponent,P::BinaryExponent,"1",P::Bias,P::Fraction});
         default:return false;
         }

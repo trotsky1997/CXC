@@ -76,18 +76,43 @@ struct NativeStrictTemplateAudit {
     static bool unconstrained(const Analyzer& a,const TemplateHead* h) {
         return !a.template_constraint(h);
     }
-    // A dependent concept-id is never evaluated. A previously formed
-    // result (even false) or a normalization request disqualifies it.
+    static const ConceptEvaluation* satisfied(const Analyzer& a,std::size_t& budget,
+                                               const ConstraintPredicate* predicate,
+                                               const Type* const* arguments,uint32_t count) {
+        const auto& table=a.concept_evaluations_;
+        if(!predicate||!arguments||table.capacity()>budget)return nullptr;
+        budget-=table.capacity();
+        const ConceptEvaluation* found=nullptr;
+        const bool complete=table.visit_bounded(table.capacity(),[&](const SpecializationKey& key,const ConceptEvaluation* value) {
+            if(key.primary!=predicate||key.count!=count)return true;
+            if(!key.arguments)return false;
+            for(uint32_t i=0;i<count;++i) {
+                if(!key.arguments[i]||!arguments[i])return false;
+                if(key.arguments[i]->canonical!=arguments[i]->canonical)return true;
+            }
+            if(found||!value||value->state!=FactState::Done||!value->satisfied)return false;
+            found=value;
+            return true;
+        });
+        return complete?found:nullptr;
+    }
+    // No normalization or evaluation of a dormant concept-id. A selected
+    // width operation supplies one exact key, reconciled against the
+    // originating requests and their results by binary_constraint_requests.
     static bool dormant_constraints(const Analyzer& a,std::size_t& budget,
-                                    const std::unordered_set<const Entity*>& declarations) {
-        const auto clear=[&](const auto& table) {
+                                    const std::unordered_set<const Entity*>& declarations,
+                                    const ConceptEntity* width=nullptr,const Type* word=nullptr) {
+        const auto clear=[&](const auto& table,bool values) {
             if(table.capacity()>budget)return false;
             budget-=table.capacity();
             return table.visit_bounded(table.capacity(),[&](const SpecializationKey& k,const auto&) {
-                return k.primary&&!declarations.contains(k.primary);
+                if(!k.primary)return false;
+                if(!declarations.contains(k.primary))return true;
+                return values&&width&&word&&k.primary==width&&k.count==1&&k.arguments&&
+                    k.arguments[0]==word->canonical;
             });
         };
-        return clear(a.concept_evaluations_)&&clear(a.constraint_normalizations_);
+        return clear(a.concept_evaluations_,true)&&clear(a.constraint_normalizations_,false);
     }
     static const Type* formed_invoke_result(Analyzer& a,const AliasTemplateEntity* alias,
                                              const SpecializationKey& key) {
@@ -205,7 +230,8 @@ struct NativeStrictTemplateAudit {
                               const Formations& dependent_owners,
                               std::size_t& budget,const FunctionEntity*& selected,const VariableEntity*& probe,
                               const ClassEntity*& instance,const CheckClass& check_class,
-                              const std::unordered_set<const FunctionEntity*>& deferred) {
+                              const std::unordered_set<const FunctionEntity*>& deferred,
+                              const std::unordered_set<const FunctionEntity*>& decimal_bits) {
         const auto& cache=analyzer.specializations_;
         const auto slots=cache.capacity();
         if(slots>budget)return false;
@@ -257,6 +283,15 @@ struct NativeStrictTemplateAudit {
             }
             if(entity->kind==EntityKind::Function) {
                 const auto* method=static_cast<const FunctionEntity*>(entity);
+                // check_class has verified the concrete bit operation,
+                // including its selected body and both template arguments
+                // for a cast. Its incoming uses are closed in binary_finish.
+                if(decimal_bits.contains(method)) {
+                    const auto* pattern=method->primary;
+                    return pattern&&pattern==key.primary&&patterns.contains(pattern)&&
+                        patterns.at(pattern).role==Role::BitAlgorithm&&HeadOf(pattern)&&
+                        key.count==HeadOf(pattern)->count&&ArgumentsOf(method)==key.arguments;
+                }
                 if(deferred.contains(method))return method->primary==key.primary&&key.count==1;
             }
             note(key.primary);

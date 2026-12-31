@@ -333,7 +333,8 @@
     bool audit_dormant_concepts() {
         if(concepts_.identities.empty())return true;
         if((concepts_.callable&&!concepts_.test)||
-           !NativeStrictTemplateAudit::dormant_constraints(analyzer_,budget_,concepts_.identities)) {
+           !NativeStrictTemplateAudit::dormant_constraints(analyzer_,budget_,concepts_.identities,
+                                                             binary_width_concept(),expansion_.wide)) {
             unknown(UINT32_MAX,"incomplete or evaluated declaration-only concept family");return false;
         }
         return true;

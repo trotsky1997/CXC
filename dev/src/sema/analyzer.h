@@ -72,6 +72,18 @@ public:
         // An unknown origin never authorizes a dormant call.
         const syntax::Expr* expression;
     };
+    // Observe requests as well as misses. Multiple consumers may
+    // share one cached concept value, including a failed substitution.
+    struct NativeConstraintUse {
+        const FunctionEntity* caller;
+        const ConstraintPredicate* predicate;
+        const ConceptEvaluation* evaluation;
+        uint32_t location;
+        bool hit;
+    };
+    const std::vector<NativeConstraintUse>* native_constraint_uses() const {
+        return native_use_observer_&&!native_constraint_overflow_?&native_constraints_:nullptr;
+    }
     void observe_native_uses() { native_use_observer_=true; }
     // Keep the identities of external C object designations. An
     // unevaluated or deferred use not inside the recorded expression
@@ -293,6 +305,8 @@ public:
 private:
     bool native_use_observer_=false,native_use_overflow_=false;
     std::vector<NativeFunctionUse> native_uses_;
+    bool native_constraint_overflow_=false;
+    std::vector<NativeConstraintUse> native_constraints_;
     bool native_object_overflow_=false;
     std::vector<NativeObjectUse> native_objects_;
     PointerMap native_import_entities_,native_import_names_;

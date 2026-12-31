@@ -281,7 +281,8 @@
         }
         if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,default_probes_,inert_class_templates_,record_formations_,
                                                      up_.guard?owner_forms:opt_.forms,
-                                                     budget_,selected,probe,instance,check_traits,inline_instances_)) {
+                                                     budget_,selected,probe,instance,check_traits,inline_instances_,
+                                                     binary_.checked_bits)) {
             if(!valid_unique)unknown(UINT32_MAX,"unique ownership request requires a separate lifetime proof");
             else if(!valid_loan)unknown(UINT32_MAX,"additional or demanded borrowed-range specialization");
             else if(!valid_optional)unknown(UINT32_MAX,"specialization of a declaration-only conditional owner member");
