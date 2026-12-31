@@ -27,7 +27,13 @@ int main() {
           "import second;\nOther next(Foreign);\n",true,2,"");
     check("import example;\nnamespace local { void call(Imported&); }\n",true,1,"");
     check("import first;\nUnknown f(;\n",false,0);
-    check("import first;\nUnknown x;\nexport import second;\n",false,0);
+    bool rejected_export=false;
+    try {
+        check("import first;\nUnknown x;\nexport import second;\n",false,0);
+    } catch(const syntax::ParseError& error) {
+        rejected_export=std::string(error.what())=="import or export is outside the permitted module prefix";
+    }
+    assert(rejected_export);
     check("import first;\nUnknown x;\nimport :partition;\n",false,0);
     check("import first;\nUnknown x;\nmodule : private;\n",false,0);
 }

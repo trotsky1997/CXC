@@ -63,7 +63,7 @@ private:
 	void convert_imaginary(const PPToken& pp, const NumberLiteral& number);
 	void convert_character(const PPToken& pp);
 	void convert_string_sequence(const PPToken& first);
-	bool split_literal_operator_suffix(const PPToken& first);
+	bool split_literal_operator_suffix(uint32_t begin);
 	void finish_string_sequence(uint32_t begin, uint32_t end);
 	void start_token(PostTokenKind kind, const TokenSpelling& spelling, uint32_t begin, uint32_t end);
 	void set_scalar(LiteralForm form, FundamentalType type, uint64_t value);

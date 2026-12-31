@@ -27,6 +27,7 @@ struct NativeTypedFactsReport {
     NativeTypedFactsWork work;
     uint64_t functions=0,blocks=0,instructions=0,symbols=0;
     bool collected=false,lowered=false,indirect_results_truncated=false;
+    bool impact_only=false;
     std::vector<NativeTypedIndirectResult> indirect_results;
     bool complete() const{return collected&&lowered&&error.empty();}
     bool collect(const syntax::SyntaxUnit&,const std::string&,uint32_t,bool,

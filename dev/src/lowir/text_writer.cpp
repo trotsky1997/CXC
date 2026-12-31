@@ -77,6 +77,18 @@ public:
 	// released); set before write().
 	void use_definitions(DefinitionStream* definitions) { definitions_ = definitions; }
 	void function_definition(const Symbol& symbol);
+	void observed_definition(const Symbol& symbol)
+	{
+		observing_ = true;
+		function_definition(symbol);
+	}
+	void observed_boundary(const Symbol& symbol)
+	{
+		observing_ = true;
+		const auto& signature = program_.signatures[program_.functions[symbol.detail].signature];
+		parameters(signature);
+		metadata(&symbol.metadata, &signature.boundary, &signature);
+	}
 	void function_body();
 	void assembly_functions();
 	void assembly_globals();
@@ -135,6 +147,7 @@ private:
 	const FunctionBody* body_;
 	std::FILE* sink_;
 	bool failed_;
+	bool observing_ = false;
 	DefinitionStream* definitions_;
 	std::string scratch_;
 	LocalNames names_;
@@ -343,6 +356,8 @@ void Writer::parameters(const Signature& signature, bool definition)
 		out_.push_back('%');
 		if (definition)
 			names_.temp(out_, i);
+		else if (observing_)
+			number(i);
 		else
 			names_.boundary_parameter(out_, signature, i);
 		text(" : ");
@@ -404,7 +419,7 @@ void Writer::address(SymbolId target, int64_t addend, bool unaligned)
 
 void Writer::location(const DebugLocation& location)
 {
-	if (!location.present())
+	if (observing_ || !location.present())
 		return;
 	text(" !dbg(");
 	text(program_.spelling(location.file));
@@ -1291,6 +1306,14 @@ void write_program(const Program& program, std::string& out)
 {
 	Writer writer(program, out);
 	writer.write();
+}
+
+void write_definition_observation(
+	const Program& program, SymbolId id, std::string& boundary, std::string& definition)
+{
+	const auto& symbol = program.symbols[id];
+	Writer(program, boundary).observed_boundary(symbol);
+	Writer(program, definition).observed_definition(symbol);
 }
 
 DefinitionStream::~DefinitionStream() = default;

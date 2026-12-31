@@ -260,6 +260,9 @@ void PostTokenizer::convert_string_sequence(const PPToken& first)
 		positions_->diagnose_c23_literal_ucn(first.begin);
 	strings_.clear();
 	strings_.add(first.spelling, first.length);
+	// The cursor may reuse its PPToken storage on the next pull, including
+	// for whitespace or EOF. Keep the original range before looking ahead.
+	const uint32_t begin = first.begin;
 	uint32_t end = first.end;
 	for (;;)
 	{
@@ -274,11 +277,11 @@ void PostTokenizer::convert_string_sequence(const PPToken& first)
 		strings_.add(pp.spelling, pp.length);
 		end = pp.end;
 	}
-	finish_string_sequence(first.begin, end);
-	split_literal_operator_suffix(first);
+	finish_string_sequence(begin, end);
+	split_literal_operator_suffix(begin);
 }
 
-bool PostTokenizer::split_literal_operator_suffix(const PPToken& first)
+bool PostTokenizer::split_literal_operator_suffix(uint32_t begin)
 {
 	// A literal-operator-id is `operator "" identifier` ([over.literal]
 	// 13.5.8p1), but phase 3 lexes `""identifier` as one
@@ -297,7 +300,7 @@ bool PostTokenizer::split_literal_operator_suffix(const PPToken& first)
 	// Phase 6 has already concatenated the entire sequence and checked its
 	// suffix agreement. Only its empty ordinary string can name an operator.
 	split_suffix_ = token_.ud_suffix;
-	split_suffix_begin_ = first.begin + 2;
+	split_suffix_begin_ = begin + 2;
 	split_suffix_end_ = split_suffix_begin_ + split_suffix_.length;
 	token_.kind = PostTokenKind::Literal;
 	token_.source = TokenSpelling{ "\"\"", 2 };

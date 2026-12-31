@@ -69,6 +69,7 @@
 #include "driver/host_link.h"
 #include "driver/make_dependencies.h"
 #include "driver/native_assembly.h"
+#include "driver/native_lowered_impact.hpp"
 #include "driver/aarch64_environment.h"
 #include "aarch64/backend.h"
 #include "aarch64/link.h"
@@ -182,6 +183,7 @@ struct Invocation
     std::string module_import_facts;
     NativeModuleImportPlan* module_import_result=nullptr;
     std::string typed_facts_output,diagnostic_facts_output;
+    bool impact_only=false;
     sema::NativeTypedFactsReport* typed_facts_result=nullptr;
     NativeDiagnosticReport* diagnostic_result=nullptr;
     std::vector<std::string> report_original_outputs;
@@ -921,10 +923,11 @@ Invocation parse(const std::vector<std::string>& args, const PreprocessorOptions
             if(!invocation.ownership_facts.empty())throw InvocationError("duplicate ownership facts output");
             invocation.ownership_facts=arg.substr(18);
         }
-        else if(starts_with(arg,"--typed-facts=")||starts_with(arg,"--diagnostic-facts=")) {
-            auto& slot=starts_with(arg,"--typed-facts=")?invocation.typed_facts_output:invocation.diagnostic_facts_output;
+        else if(starts_with(arg,"--typed-facts=")||starts_with(arg,"--impact-facts=")||starts_with(arg,"--diagnostic-facts=")) {
+            auto& slot=starts_with(arg,"--diagnostic-facts=")?invocation.diagnostic_facts_output:invocation.typed_facts_output;
             const auto value=arg.substr(arg.find('=')+1);
             if(value.empty()||value=="-"||!slot.empty())throw InvocationError("native facts require one explicit output file");
+            if(starts_with(arg,"--impact-facts="))invocation.impact_only=true;
             slot=value;
         }
         else if(starts_with(arg,"--cpp2-facts=")) {
@@ -4277,10 +4280,14 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
 	// completes it; an optimizing level keeps the program until the
 	// optimizer has run.
 	lowir::DefinitionStream definitions;
-	const bool streaming = !proof_audit && !invocation.typed_facts_result && invocation.compile_facts_output.empty() && invocation.program_facts_output.empty() && invocation.optimizer.level == 0 && (!arm || lowir_output != nullptr);
+	const bool streaming = !proof_audit && (!invocation.typed_facts_result || invocation.impact_only) &&
+		invocation.compile_facts_output.empty() && invocation.program_facts_output.empty() &&
+		invocation.optimizer.level == 0 && (!arm || lowir_output != nullptr);
+	lowir::DefinitionSink* sink =
+		lowir_output != nullptr ? static_cast<lowir::DefinitionSink*>(&definitions) : builder.get();
+	NativeLoweredImpact lower_observer(sink);
 	if (streaming)
-		lowering.set_definition_stream(
-			lowir_output != nullptr ? static_cast<lowir::DefinitionSink*>(&definitions) : builder.get());
+		lowering.set_definition_stream(invocation.impact_only ? &lower_observer : sink);
 	lowering.set_object_mode(true);
 	lowering.set_c_constant_demand(!invocation.debug_info);
 	lowering.set_debug_locations(proof_audit || invocation.debug_info || !invocation.compile_facts_output.empty() || !invocation.program_facts_output.empty());
@@ -4679,7 +4686,11 @@ bool compile_native_sources(SourceInputs sources, const Invocation& invocation, 
             strict.expected_provider_decoded_layout_alignment=reread.alignment;
             return fail("expected provider diagnostic local lifetime and physical observations; no final proof");
         }
-        if(invocation.typed_facts_result)invocation.typed_facts_result->observe_lowering(program);
+        if (invocation.typed_facts_result) {
+            if (invocation.impact_only)
+                lower_observer.finish(program,streaming,invocation.typed_facts_result->semantic_json);
+            else invocation.typed_facts_result->observe_lowering(program);
+        }
         if(invocation.module_import_result) {
             auto& plan=*invocation.module_import_result;
             std::unordered_map<std::string,const NativeModuleBmiRecord*> records;
@@ -5650,6 +5661,7 @@ int compile_native_reports(Invocation& invocation,bool importer)
         std::cerr<<"ERROR: "<<error<<'\n';return EXIT_FAILURE;
     }
     sema::NativeTypedFactsReport facts;
+    facts.impact_only=invocation.impact_only;
     NativeTuDependencyFacts actual_inputs;
     OrdinaryModuleAction module;
     if(invocation.ordinary_module)invocation.ordinary_action=&module;
@@ -6981,6 +6993,10 @@ int run_toolchain(const std::vector<std::string>& args, const PreprocessorOption
            invocation.source_preprocessor(invocation.inputs.front()).cxx_edition<20)
             throw InvocationError("native module provider requires one C++20+ Linux x86-64 CPU source, Strict -c and explicit module, object, BMI and facts outputs");
     }
+    if(invocation.impact_only&&(invocation.native_strict||invocation.strict_program||
+       !invocation.ownership_facts.empty()||!invocation.safety_report_output.empty()||
+       !invocation.cpp2_facts_output.empty()||provider||importer||invocation.ordinary_module))
+        throw InvocationError("impact facts require an ordinary non-module C++ compile without safety or ownership proofs");
     const bool semantic_reporting=!invocation.typed_facts_output.empty()||!invocation.diagnostic_facts_output.empty();
     const bool reporting=semantic_reporting||!invocation.dependency_facts_output.empty();
     if(reporting&&((provider&&!invocation.ordinary_module&&semantic_reporting)||invocation.output.empty()||invocation.output=="-"||!invocation.compile_only||

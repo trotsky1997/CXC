@@ -16,6 +16,11 @@ namespace lowir {
 // names their kinds give them (lowir/local_names.h).
 void write_program(const Program& program, std::string& out);
 
+// One concrete definition in the current program. For the incremental
+// observer only. Location records are excluded and the signature uses
+// parameter ordinals so source coordinates cannot masquerade as ABI edits.
+void write_definition_observation(const Program&, SymbolId, std::string& boundary, std::string& definition);
+
 // The same text streamed to a file through a bounded buffer. Returns false
 // if the file cannot be written.
 bool write_program_file(const Program& program, const std::string& path);

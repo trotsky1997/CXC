@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#if !defined(__cpp_exceptions) && !defined(__CX_NATIVE_SYSTEM_ABI__)
-// The Native runtime supplies this entry without a system C ABI link.
-namespace std { [[noreturn]] void terminate() noexcept; }
-#endif
 #define CX_NATIVE_SELECTED_ANY 1
 #include <cx/any.hpp>
 #undef CX_NATIVE_SELECTED_ANY
