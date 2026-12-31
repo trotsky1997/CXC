@@ -37,3 +37,27 @@ python3 -B dev/tests/native_s40strict_inventory_unit.py
 | 其余 | 28 |
 
 开发中已用真实 SDK 分别编译 `cstddef`、`cstdint`、系统 ABI 的 `cerrno` 和原始 `support/wasi_heap.cpp`。其中空单元、枚举运算符声明和弱只读常量各有单独的 Strict 正反例及链接执行。一个头通过后，使用它的单元仍可能遇到其他拒绝。仅在 G3 和 G4 独立构建及验收全部通过后才能报告 Strict 双代自举。
+
+## 按生产动作复查
+
+`5285c220` 保留 723 个生产动作，主源相对 S40header 累计变更 15 个。用已验证的 S40header 编译器编译更改过的驱动及其实际依赖并内部链接，得到 Linux x86-64 开发驱动 `6e12c3ee82b557dab53ba88f2a0e7bfbac71f4381ac00eb4bbda0a5081180f2a`。使用真实入口 `sdk/native_self_bootstrap.py --stage S40strict`，全部 723 项均开启 Strict。3 项接受，720 项拒绝，零超时。719 项达到 64 条诊断上限，不据此估算后续错误总数。首个拒绝位于 `entry/cxc`，第一代链接未执行。
+
+| 已接受动作 | 该次 ELF 字节 | 独立检查 |
+|---|---:|---|
+| `types/fundamental_type` | 11,272 | 11 个函数，13 次调用，5 次聚合构造，33 个只读地址，3 个弱定义组。6 字节返回只加载 4+2 字节。 |
+| `preprocess/expr/pp_arithmetic` | 9,416 | 11 个函数，25 次调用，37 个数值操作，含 5 处除法或取余和 3 处移位。 |
+| `support/wasi_heap` | 456 | Linux 配置下的空翻译单元。 |
+
+两组有函数的生产动作均用独立调用方做链接和运行检查。可在安装了对应 SDK 的 Linux 环境中运行 `dev/tests/native_s40strict_byte_cli.py` 与 `dev/tests/native_s40strict_integral_cli.py`，各传入 `--cxc` 和独立的 `--directory`。保留源位置的对象随源路径长度变化。单项验证不计作已完成的 N1。
+
+| 每个拒绝动作的首条诊断 | 动作数 |
+|---|---:|
+| `cx/owned_char_storage.hpp` | 434 |
+| `cx/native_exception_base.hpp` | 84 |
+| `cx/inline_object_slot.hpp` | 83 |
+| `utility` | 43 |
+| `cx/native_numeric_limits.hpp` | 13 |
+| `cx/iosfwd_declarations.hpp` | 12 |
+| 其余 | 51 |
+
+此表按原始动作顺序每项只计一次。头文件单独编译与完整动作分开记录。同一声明在完整生产上下文可能有额外的实例化、布局或运行时需求。
