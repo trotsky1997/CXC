@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Bounded recipe for *uninstantiated* view members. The only live
-// inputs here are declarations and lexical identities. Every call to a
-// specialization is refused by the formation and demand checks.
+// Validate the member patterns before inspecting any concrete uses.
+// Actual calls require independent reconciliation with the substituted
+// members, semantic use log, demand graph and absence from lowering.
     struct ViewFrame {
         const FunctionEntity* fn;
         VA result;

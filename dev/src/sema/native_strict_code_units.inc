@@ -376,7 +376,10 @@
         if(!f||f->role!=TemplateRole::Specialization||f->arguments!=key.arguments||f->argument_count!=1||
            f->pattern!=key.primary||f->dependent||f->explicit_instantiation||f->extern_instantiation||
            f->partial||f->alias_stand_in||f->primary_arguments||
-           f->dependent_repeats!=unsigned(views_.primary&&key.primary==units_.policy)||f->definition||
+           // One default per alias. Finishing the audited narrow class also
+           // forms the policy in the partial and its member alias.
+           f->dependent_repeats!=unsigned(views_.primary&&key.primary==units_.policy)+
+               2u*unsigned(view_complete_&&c==units_.narrow)||f->definition||
            f->definition_parameters||c->owner!=f->pattern->owner||c->name!=f->pattern->name)return false;
         if(c==units_.position) {
             if(units_.position_seen)return false;

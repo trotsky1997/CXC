@@ -22,6 +22,7 @@
         bool dependent_seen=false;
         uint32_t default_point=0;
         struct Entry {
+            const Binding* alias=nullptr;
             const ClassEntity* instance=nullptr;
             unsigned keys=0;
         };
@@ -129,6 +130,7 @@
            f->arguments[0]->kind!=TypeKind::Fundamental||unit_slot(f->arguments[0]->fundamental)!=slot||
            !checked_type(f->arguments[1])||f->arguments[1]->cv||f->arguments[1]->kind!=TypeKind::Class)return false;
         views_.entries[slot].instance=cls;
+        views_.entries[slot].alias=b;
         ++out_.lookup_identity_checks;
         return true;
     }
@@ -137,10 +139,11 @@
         if(!e||e->kind!=EntityKind::Class)return false;
         const auto* c=static_cast<const ClassEntity*>(e);
         const auto* f=c->templ;
-        if(!f||f->role!=TemplateRole::Specialization||f->pattern!=key.primary||c->scope||c->complete||
-           c->layout!=FactState::NotStarted||f->definition||f->definition_parameters||!f->arguments||
-           f->explicit_specialization||f->explicit_instantiation||f->extern_instantiation||f->alias_stand_in||
-           f->partials||f->partial||f->definition_state!=FactState::NotStarted||!key.arguments)return false;
+        if(!f||f->role!=TemplateRole::Specialization||f->pattern!=key.primary||f->definition||
+           f->definition_parameters||!f->arguments||f->explicit_specialization||f->explicit_instantiation||
+           f->extern_instantiation||f->alias_stand_in||f->partials||!key.arguments)return false;
+        if(c!=view_complete_&&(c->scope||c->complete||c->layout!=FactState::NotStarted||
+           f->partial||f->definition_state!=FactState::NotStarted))return false;
         if(c==views_.dependent) {
             if(key.primary!=units_.policy||key.count!=1||f->argument_count!=1||key.arguments!=f->arguments||
                !f->dependent||f->dependent_repeats!=2||!f->primary_arguments||views_.dependent_seen||

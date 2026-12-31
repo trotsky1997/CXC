@@ -332,7 +332,7 @@
             add&&index(add->left)&&query_number(q,add->right,1,A::Uint);
     }
 
-    bool dormant_query_declaration(const FunctionDecl& d,const FunctionEntity* f,const Scope* scope) {
+    bool dormant_query_declaration(const FunctionDecl& d,const FunctionEntity* f,const Scope* scope,unsigned max_args=2) {
         if(!f||!f->is_inline||f->is_constexpr||f->is_consteval||f->nothrow||f->noexcept_pending||
            !f->defined||f->definition_location!=d.location+1||f->c_linkage||f->internal_linkage||
            f->inline_member||f->member||f->is_static||f->is_operator||f->implicit||f->explicit_object||
@@ -353,7 +353,7 @@
         if(!decl||!expected_param_name(decl->name,f->name)||decl->suffixes.size!=1||decl->attributes||
            decl->nested||decl->abstract||decl->pack!=PackPosition::None||decl->c_prototype_star||
            decl->c_nested_type_attributes||sig->kind!=TypeKind::Function||sig->variadic||sig->function_cv||
-           !sig->params||(sig->param_count!=1&&sig->param_count!=2)||!f->parameters||
+           !sig->params||(!sig->param_count||sig->param_count>max_args)||!f->parameters||
            f->parameters->ellipsis||f->parameters->has_defaults||f->parameters->parameters.size!=sig->param_count)
             return false;
         const auto& suffix=decl->suffixes[0];

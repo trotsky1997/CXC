@@ -81,6 +81,7 @@
                 match=f;
             }
         }
+        if(match)view_edges_[frame.fn].push_back({match});
         return match?view_type(match->type->element):VA::Bad;
     }
     VA view_expr(ViewFrame& frame,const Expr* e,unsigned level) {
@@ -144,6 +145,7 @@
                 view_named(x.type[0],views_.unit->name)?VA::Unit:VA::Bad;
             if(!view_named(x.type[0],views_.pattern->name)||x.arguments.size<1||x.arguments.size>2||
                child(x.arguments[0])!=VA::Pointer)return VA::Bad;
+            view_edges_[frame.fn].push_back({view_constructor_pattern(x.arguments.size==2?1:2)});
             return x.arguments.size==1||view_amount(child(x.arguments[1]))?VA::View:VA::Bad;
         }
         default:return VA::Bad;
@@ -166,6 +168,7 @@
         const auto* e=graph_.names.find(v->owner,v->name);
         if(!e||e->value!=b)return false;
         const auto* init=x.initializer;
+        if(!init)view_edges_[frame.fn].push_back({view_constructor_pattern(0)});
         if(!init)return s.specifiers.size==1&&view_named(s.specifiers[0],views_.pattern->name)&&
             view_type(b->type)==VA::View&&frame.add(v->name,VA::View);
         const bool fixed=s.specifiers.size==2;
@@ -177,6 +180,14 @@
         return frame.add(v->name,VA::Size,!fixed);
     }
     bool view_failure(ViewFrame& frame,const Expr* e) {
+        // The hook can only appear in the throwing, const accessors.
+        // Trapping preconditions and noexcept members stay distinct.
+        const auto* method=frame.fn;
+        if(!method->has_implicit_object()||method->nothrow||method->type->function_cv!=kConst||
+           (frame.result!=VA::View&&frame.result!=VA::Ref)||
+           method->type->param_count!=(frame.result==VA::View?2u:1u))return false;
+        for(unsigned i=0;i<method->type->param_count;++i)
+            if(!same_type(method->type->params[i],views_.width))return false;
         if(!e||e->kind!=ExprKind::Call||e->facts)return false;
         const auto& call=static_cast<const CallExpr&>(*e);
         const auto* n=expected_id(call.callee);
@@ -196,6 +207,7 @@
         if(!fn||fn->c_linkage||fn->nothrow||fn->owner!=scope||!unused_terminators_.contains(fn)||
            !query_lookup(scope,fn,false)||(views_.failure&&views_.failure!=fn))return false;
         views_.failure=fn;
+        view_edges_[frame.fn].push_back({fn});
         return true;
     }
     bool view_step(const ViewFrame& frame,const Expr* e,TokenKind op) {
@@ -244,22 +256,29 @@
         case StmtKind::Return:{
             ++frame.returns;
             const auto* ret=inert_return(s);
+            if(ret&&frame.result==VA::View&&frame.local(view_id(ret)))
+                view_edges_[frame.fn].push_back({nullptr,ViewOp::Move});
             return ret&&frame.result!=VA::Void&&view_expr(frame,ret,depth+1)==frame.result;
         }
         case StmtKind::Expression:{
             const auto* e=iterator_statement(s);
             if(!e||e->facts)return false;
-            if(e->kind==ExprKind::Call)
-                return iterator_trap(s,frame.fn->scope,frame.fn->definition_ordinal)||view_failure(frame,e);
+            if(e->kind==ExprKind::Call) {
+                if(!iterator_trap(s,frame.fn->scope,frame.fn->definition_ordinal))return view_failure(frame,e);
+                view_edges_[frame.fn].push_back({nullptr,ViewOp::Trap});
+                return true;
+            }
             if(e->kind==ExprKind::Unary)return view_step(frame,e,K::OP_DEC);
             if(e->kind!=ExprKind::Assign)return false;
             const auto& a=static_cast<const BinaryExpr&>(*e);
             const auto* id=view_id(a.left);
             if(!id||a.alternative)return false;
             const auto rhs=view_expr(frame,a.right,depth+1);
-            if(const auto* local=frame.local(id))
+            if(const auto* local=frame.local(id)) {
+                if(local->kind==VA::Output)view_edges_[frame.fn].push_back({nullptr,ViewOp::Assign});
                 return a.op==K::OP_ASS&&((local->kind==VA::Element&&rhs==VA::Ref)||
                     (local->kind==VA::Output&&rhs==VA::View));
+            }
             return frame.fn->has_implicit_object()&&!frame.fn->type->function_cv&&
                 ((id==views_.pointer->name&&a.op==K::OP_ASS&&rhs==VA::Pointer)||
                  (id==views_.count->name&&a.op==K::OP_MINUSASS&&rhs==VA::Size));

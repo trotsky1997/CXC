@@ -745,7 +745,7 @@ class Check {
         if(!forwards_.active()&&!interfaces_.active()&&!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
            inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty()&&
            default_probes_.empty()&&inert_class_templates_.empty()&&type_tags_.empty())return;
-        const auto audit=[&](const DemandList* node) {
+        const auto audit=[&](const DemandList* node,bool root) {
             while(node) {
                 if(!step(UINT32_MAX))return;
                 if(!type_only_patterns_.empty())++out_.type_only_template_demand_checks;
@@ -753,6 +753,9 @@ class Check {
                 if(!inert_byte_records_.empty())++out_.inert_record_demand_checks;
                 const auto* f=node->function;
                 if(!f){unknown(UINT32_MAX,"missing actual runtime demand identity");return;}
+                // Only a direct projection with independently reconciled
+                // pre-deduplication uses may consume a root demand here.
+                if(root&&node->call&&view_projected_.contains(f)){node=node->next;continue;}
                 if(numeric_methods_.contains(f)&&!static_scalar_members_.contains(f)) {
                     unknown(UINT32_MAX,"runtime use of a declaration-only numeric trait");return;
                 }
@@ -790,9 +793,9 @@ class Check {
                 node=node->next;
             }
         };
-        audit(graph_.root_demands);
+        audit(graph_.root_demands,true);
         if(!range_.complete())unknown(UINT32_MAX,"missing projected scalar initializer demand");
-        for(const auto* f:out_.checked_functions)if(!exhausted_&&check_opaque_demand(f))audit(f->demands);
+        for(const auto* f:out_.checked_functions)if(!exhausted_&&check_opaque_demand(f))audit(f->demands,false);
     }
     // Reuse the same exact declaration predicates and actual dependent
     // identity maps. Mixed-union storage is NOT an inert grouped rule.
@@ -1368,6 +1371,7 @@ class Check {
 #include "sema/native_strict_static_services.inc"
 #include "sema/native_strict_code_units.inc"
 #include "sema/native_strict_view_forms.inc"
+#include "sema/native_strict_view_realization.inc"
 #include "sema/native_strict_dormant_search.inc"
 #include "sema/native_strict_dormant_table.inc"
 #include "sema/native_strict_dormant_text.inc"
@@ -3337,7 +3341,7 @@ class Check {
                 if(byte_bridge(f,entity)||enum_bit_operation(f,entity,item.lexical)||
                    dormant_search(f,entity,item.lexical)||dormant_text(f,entity,item.lexical)||
                    dormant_predicate(f,entity,item.lexical)||table_lookup(f,entity,item.lexical)||
-                   dormant_new(f,entity,item.lexical))break;
+                   dormant_new(f,entity,item.lexical)||view_projection(f,entity,item.lexical))break;
                 if(entity && entity->is_consteval) {register_immediate(f,entity);break;}
                 if(!entity || !entity->defined || entity->member || entity->templated || !f.body.body ||
                     f.body.try_block || f.body.ctor_initializer || !binding_identity(f.declared) || !entity->type ||
@@ -3729,6 +3733,8 @@ public:
             unknown(UINT32_MAX,"external table access has no closed dormant lookup proof");
         if(!prepare_inline_closure())
             unknown(UINT32_MAX,"inline storage has an external, unbounded or unresolved demand");
+        if(!prepare_view_closure())
+            unknown(UINT32_MAX,"view specialization outside a closed, non-emitted body graph");
         prepare_integral_graph();
         prepare_selectors();
         prepare_byte_graph();
