@@ -1,4 +1,10 @@
 #include "lowir_slot_init_partitions.hpp"
+#include "native_strict_pair_lowir.hpp"
+#include "native_strict_integral_lowir.hpp"
+#include "native_strict_byte_lowir.hpp"
+#include "native_strict_string_lowir.hpp"
+#include "native_strict_parser_lowir.hpp"
+#include "native_strict_parser_forward_lowir.hpp"
 #include "lowir_slot_region_lookup.hpp"
 #include "lowir_slot_call_observation.hpp"
 #include "lowir_slot_tls_type_match.hpp"
@@ -83,12 +89,14 @@ struct ClosedScalarAliases {
     std::vector<SlotId> read_owner;
     std::vector<SlotId> write_owner;
     std::vector<bool> address;
+    InstId empty_zero=kNoId;
     std::vector<uint32_t> field_access;
     std::size_t mixed_nested_projections=0;
     std::vector<bool> borrowed_load;
     std::vector<std::vector<SlotId>> call_reads;
     std::vector<bool> proved_calls;
     std::vector<bool> mutable_bool_store;
+    std::vector<bool> parser_output_store;
     std::vector<std::pair<uint32_t,SlotId>> mutable_bool_calls;
     std::size_t mutable_bool_reads=0,mutable_bool_writes=0;
     std::vector<std::pair<uint32_t,SlotId>> array_view_calls;
@@ -98,7 +106,7 @@ struct ClosedScalarAliases {
     InstId unsupported_inst = kNoId;
 };
 
-ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body, const std::vector<LowirObjectFieldRegion>& regions, uint32_t symbol=kNoId, const LowirBorrowContracts* contracts=nullptr, const LowirMutableAliases* mutable_aliases=nullptr,const LowirTlsRegions* tls=nullptr,const LowirMutableBoolSymbols* mutable_bool=nullptr,const LowirArrayViewSymbols* array_view=nullptr)
+ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body, const std::vector<LowirObjectFieldRegion>& regions, uint32_t symbol=kNoId, const LowirBorrowContracts* contracts=nullptr, const LowirMutableAliases* mutable_aliases=nullptr,const LowirTlsRegions* tls=nullptr,const LowirMutableBoolSymbols* mutable_bool=nullptr,const LowirArrayViewSymbols* array_view=nullptr, const LowirEmptyStorage* empty=nullptr)
 {
     ClosedScalarAliases out;
     if(tls)out.tls_access.assign(body.instructions.size(),kNoId);
@@ -202,6 +210,17 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
     }
     if(prior!=kNoId && first_array[prior]!=kNoId && end!=body.slots[prior].type.bytes)
         return fail(kNoId,"incomplete fixed array physical element closure");
+    // The source-to-slot binding is independent of the scalar field
+    // table. Permit just one ordinary class slot in this mode.
+    InstId empty_address=kNoId;
+    if(empty) {
+        if(!regions.empty()||empty->slot>=body.slots.size()||body.pointer_bytes!=8)
+            return fail(kNoId,"missing or conflicting empty local storage");
+        const auto& slot=body.slots[empty->slot];
+        if(slot.type!=Type::object(1,0)||slot.kind!=SlotKind::Plain||slot.reserved||slot.index)
+            return fail(kNoId,"empty local is not ordinary one-byte storage");
+        object[empty->slot]=true;
+    }
     for (SlotId s=0;s<body.slots.size();++s)
         if (body.slots[s].type.is_object() && !object[s])
             return fail(kNoId,"object storage lacks checked source field regions");
@@ -237,6 +256,27 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
                     body.temps[inst.result].def != id || inst.ops[1].kind != ValueKind::None ||
                     inst.ops[2].kind != ValueKind::None || inst.extra_count)
                     return fail(id,"address is not a direct scalar local");
+                if(empty&&origin.index==empty->slot) {
+                    // Both forms materialize the local's address exactly once.
+                    // Only value initialization may consume it, immediately
+                    // in the same block, to clear this one byte of padding.
+                    if(empty_address!=kNoId||inst.flags||inst.sub||inst.order!=MemoryOrder::Relaxed||
+                       inst.immediate||inst.type!=body.pointer_type()||inst.result<body.parameter_count||
+                       body.temps[inst.result].type!=inst.type||origin!=Value::slot(empty->slot))
+                        return fail(id,"noncanonical or duplicate empty local address");
+                    empty_address=id;
+                    if(empty->value_initialized) {
+                        if(id==body.blocks[b].last||inst.next>=body.instructions.size())
+                            return fail(id,"empty value initialization lacks adjacent clear");
+                        const auto& z=body.instructions[inst.next];
+                        if(z.op!=Opcode::ZeroInit||!z.type.is_void()||z.result!=kNoId||
+                           z.sub||z.flags||z.order!=MemoryOrder::Relaxed||z.immediate!=1||
+                           z.ops[0]!=Value::temp(inst.result)||z.ops[1]!=Value::none()||
+                           z.ops[2]!=Value::none()||z.extra_count)
+                            return fail(id,"empty value initialization is not one exact clear");
+                        out.empty_zero=inst.next;
+                    }
+                }
                 if (object[origin.index]) root[inst.result]=origin.index;
                 else temp_owner[inst.result] = origin.index;
                 out.address[id] = true;
@@ -244,6 +284,22 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
             if (id == body.blocks[b].last) break;
             id = inst.next;
         }
+    }
+    if(empty) {
+        if(empty_address==kNoId||active.size()!=body.instructions.size())
+            return fail(kNoId,"incomplete physical empty storage coverage");
+        const auto temp=body.instructions[empty_address].result;
+        const auto refers=[&](Value v) {
+            return (v.is(ValueKind::Slot)&&v.index==empty->slot)||(v.is(ValueKind::Temp)&&v.index==temp);
+        };
+        for(auto id:active) {
+            const auto& inst=body.instructions[id];
+            if(inst.result==temp&&id!=empty_address)return fail(id,"duplicate empty address definition");
+            for(unsigned i=0;i<3;++i)
+                if(refers(inst.ops[i])&&(i!=0||(id!=empty_address&&id!=out.empty_zero)))
+                    return fail(id,"unexpected empty storage use");
+        }
+        for(auto v:body.operands)if(refers(v))return fail(kNoId,"empty storage in extended operand");
     }
     for (auto id:active) {
         const auto& inst=body.instructions[id];
@@ -424,6 +480,7 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
                 return fail(id,"mixed active record parent escapes its one checked child projection");
             }
             if (root[operand.index]!=kNoId) {
+                if(id==out.empty_zero&&i==0)continue;
                 if (inst.op==Opcode::Index && i==0 && out.address[id]) continue;
                 return fail(id,"object root address escapes its field projection");
             }
@@ -470,8 +527,21 @@ ClosedScalarAliases prove_closed_scalar_aliases(const lowir::FunctionBody& body,
 }
 
 namespace {
+// Only the private typed pair pass below can supply whole-object effects.
+// Each entry denotes the first of two adjacent field facts, never padding.
+struct PairTransfer {
+    std::vector<uint32_t> reads;
+    uint32_t write=kNoId;
+    // A word-output call writes one field only. The return of its body
+    // must read the very same field. Unused in the pair-only path.
+    uint32_t read_member=kNoId,write_member=kNoId;
+    // Pair and mixed-word transfers use two fields. The independent
+    // packed-byte contract authorizes only its own six-field transfers.
+    uint8_t members=2;
+};
 LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBody& body,
-    const ClosedScalarAliases* aliases, const std::vector<LowirObjectFieldRegion>& regions = {})
+    const ClosedScalarAliases* aliases, const std::vector<LowirObjectFieldRegion>& regions = {},
+    const std::vector<PairTransfer>* transfers=nullptr)
 {
     using namespace lowir_model;
     LowirSlotInitPartitions out;
@@ -585,22 +655,27 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
                 fail("extended operands are unsupported", id);
                 return out;
             }
+            const auto* pair=transfers?&(*transfers)[id]:nullptr;
+            const bool pair_copy=pair&&inst.op==Opcode::CopyObject&&pair->write!=kNoId;
+            const bool pair_return=pair&&inst.op==Opcode::Return&&!pair->reads.empty();
             const bool closed_address = aliases && aliases->address[id];
             const auto closed_owner = aliases ? aliases->read_owner[id] : kNoId;
             const auto written_owner = aliases&&!aliases->write_owner.empty() ? aliases->write_owner[id] : kNoId;
-            if (!closed_address && inst.op != Opcode::Load && inst.op != Opcode::Store && !ordinary_op(inst.op)) {
+            const bool empty_clear=aliases&&id==aliases->empty_zero;
+            if (!closed_address && !empty_clear && !pair_copy && inst.op != Opcode::Load && inst.op != Opcode::Store && !ordinary_op(inst.op)) {
                 fail("unsupported opcode or possible alias escape", id);
                 return out;
             }
             int address_operand = -1;
             SlotFact access{lowir_slot_init_max_partitions, 0};
-            if (closed_address) address_operand = 0;
+            if (closed_address||pair_return) address_operand = 0;
             else if(aliases&&!aliases->tls_access.empty()&&aliases->tls_access[id]!=kNoId) {
                 address_operand=inst.op==Opcode::Load?0:1;
                 detail::record_slot_tls_use(out.tls_uses,aliases->tls_access[id],inst.op==Opcode::Load);
             }
             else if (aliases && aliases->borrowed_load[id]) address_operand=0;
             else if(aliases&&!aliases->mutable_bool_store.empty()&&aliases->mutable_bool_store[id])address_operand=1;
+            else if(aliases&&!aliases->parser_output_store.empty()&&aliases->parser_output_store[id])address_operand=1;
             else if (closed_owner != kNoId) {
                 address_operand = 0;
                 if (closed_owner >= facts.size() || facts[closed_owner].bit == 0) {
@@ -671,6 +746,34 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
                         node.use_mask = access.bit;
                     else
                         node.kill = access.bit;
+                }
+                if(pair) {
+                    const auto whole=[&](uint32_t first,uint64_t& mask) {
+                        const auto count=pair->members;
+                        if((count!=2&&count!=6)||first>=field_facts.size()||
+                           field_facts.size()-first<count)return false;
+                        for(unsigned k=0;k<count;++k) {
+                            if(regions[first].slot!=regions[first+k].slot)return false;
+                            const auto& fact=field_facts[first+k];
+                            if(fact.partition==p)mask|=fact.bit;
+                        }
+                        return true;
+                    };
+                    const auto member=[&](uint32_t id,uint64_t& mask) {
+                        if(id==kNoId)return true;
+                        if(id>=field_facts.size())return false;
+                        if(field_facts[id].partition==p)mask|=field_facts[id].bit;
+                        return true;
+                    };
+                    if(!member(pair->read_member,node.use_mask)||!member(pair->write_member,node.kill)) {
+                        fail("output transfer lacks its exact field fact",id);return out;
+                    }
+                    for(auto read:pair->reads)if(!whole(read,node.use_mask)) {
+                        fail("record read lacks exact initialization facts",id);return out;
+                    }
+                    if(pair->write!=kNoId&&!whole(pair->write,node.kill)) {
+                        fail("record write lacks exact initialization facts",id);return out;
+                    }
                 }
                 if(aliases) for(auto owner:aliases->call_reads[id]) {
                     if(owner>=facts.size()||!facts[owner].bit) {fail("readonly call owner lacks initialization fact",id);return out;}
@@ -743,6 +846,13 @@ LowirSlotInitPartitions lower_slot_init_partitions_impl(const lowir::FunctionBod
 }
 } // namespace
 
+#include "native_strict_pair_lowir.inc"
+#include "native_strict_integral_lowir.inc"
+#include "native_strict_byte_lowir.inc"
+#include "native_strict_string_lowir.inc"
+#include "native_strict_parser_lowir.inc"
+#include "native_strict_parser_forward_lowir.inc"
+
 LowirSlotInitPartitions lower_slot_init_partitions(const lowir::FunctionBody& body)
 {
     return lower_slot_init_partitions_impl(body,nullptr);
@@ -764,6 +874,19 @@ LowirSlotInitPartitions lower_closed_object_slot_init_partitions(
         return result;
     }
     return lower_slot_init_partitions_impl(body,&aliases,regions);
+}
+
+LowirSlotInitPartitions lower_closed_empty_slot_init_partitions(
+    const lowir::FunctionBody& body,LowirEmptyStorage empty)
+{
+    auto aliases=prove_closed_scalar_aliases(body,{},kNoId,nullptr,nullptr,nullptr,nullptr,nullptr,&empty);
+    if(!aliases.unsupported.empty()) {
+        LowirSlotInitPartitions result;
+        result.unsupported=std::move(aliases.unsupported);
+        result.unsupported_inst=aliases.unsupported_inst;
+        return result;
+    }
+    return lower_slot_init_partitions_impl(body,&aliases);
 }
 
 LowirSlotInitPartitions lower_closed_borrow_slot_init_partitions(

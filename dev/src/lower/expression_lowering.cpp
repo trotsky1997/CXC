@@ -406,6 +406,8 @@ RValue FunctionLowering::rvalue(const syntax::Expr& expr)
 			RValue pointer;
 			pointer.value = address(*e);
 			pointer.type = program_.pointer_type();
+			if (lowering_.integer_candidate_entities_ && e->kind == syntax::ExprKind::Literal)
+				integer_rule_operation(*e, pointer);
 			return pointer;
 		}
 		// A glvalue conditional read as a value selects the operands'
@@ -2813,6 +2815,9 @@ RValue FunctionLowering::call(const syntax::CallExpr& expr, lowir::Value destina
 		check_contracts(*named, false, supplied.data());
 	}
 	value.value = emit_call(result, callee, base, signature, throws);
+    // Preserve the actual selected call instruction before result
+    // conversions or cleanup. The observer never demands a new call.
+    if(lowering_.integer_candidate_entities_)integer_rule_operation(expr,value);
 	end_call(throws);
 	if (named && named->contracts)
 		check_contracts(*named, true, supplied.data(), &value.value);

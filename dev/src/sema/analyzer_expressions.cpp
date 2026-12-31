@@ -238,6 +238,18 @@ void Analyzer::odr_use(FunctionEntity* function, bool call, const syntax::Expr* 
 			require_function_definition(function);
 		return;
 	}
+    if(native_use_observer_) {
+        // Never attribute a deferred default argument, a pattern or an
+        // unowned demand to the body being visited incidentally.
+        const auto* caller=body_&&!body_->pattern&&!body_->contract_predicate&&
+            !default_argument_demand_&&(!demanding_||demanding_==body_->function)?body_->function:nullptr;
+        if(native_uses_.size()>=(1u<<19))native_use_overflow_=true;
+        else native_uses_.push_back({caller,function,call,designation});
+    }
+	// Keep multiplicity even if another expression in this epoch already
+	// called this function. A second use may even be an address escape.
+	if (function->odr_use_observations != UINT8_MAX)
+		++function->odr_use_observations;
 	if (default_argument_demand_ != nullptr && defer_default_function(function, call))
 		return;
 	if (function->temporary_reference_initializer)
@@ -766,6 +778,11 @@ ExprFacts* Analyzer::binding_expression(
 			type = types_.qualified(type, type->cv | kConst);
 		ExprFacts* facts = new_facts(expr, type, ValueCategory::LValue);
 		facts->entity = variable;
+        if(native_use_observer_&&variable->c_linkage&&variable->owner&&
+           variable->owner->kind==ScopeKind::Namespace) {
+            if(native_objects_.size()>=(1u<<18))native_object_overflow_=true;
+            else native_objects_.push_back({variable,&expr});
+        }
 		// A structured binding of a bit-field member designates the
 		// bit-field (C++17's 11.5p4).
 		const BindingEntity* alias = BindingAlias(variable);

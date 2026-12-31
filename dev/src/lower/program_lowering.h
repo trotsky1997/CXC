@@ -646,6 +646,19 @@ public:
     // Observe the actual lowering map without creating a missing symbol.
     lowir::SymbolId existing_variable_symbol(const sema::VariableEntity* v) const {return symbols_.find(v);}
     lowir::SymbolId existing_function_symbol(const sema::FunctionEntity* f) const {return symbols_.find(f);}
+    // An absence proof must cover base/deleting ABI entries and local
+    // inline copies even when there is no complete-object entry.
+    bool has_function_entry(const sema::FunctionEntity* f) const {
+        return symbols_.find(f)!=PointerMap::kMissing||base_symbols_.find(f)!=PointerMap::kMissing||
+            deleting_symbols_.find(f)!=PointerMap::kMissing||inline_copies_.find(f)!=PointerMap::kMissing;
+    }
+    // Observe the sole already-emitted aggregate constructor in this
+    // unit. No lookup by a rendered name and no new helper demand.
+    lowir::SymbolId existing_aggregate_symbol(const sema::ClassEntity* entity,uint32_t count) const {
+        if(!entity||aggregate_helpers_.size()!=1||pending_helper_!=aggregate_helpers_.size())return lowir::kNoId;
+        const auto& h=aggregate_helpers_.front();
+        return h.entity==entity&&h.count==count&&!h.cv&&!h.previous?h.symbol:lowir::kNoId;
+    }
 	// A constructor's or destructor's ABI entry (Itanium 5.1.4.3): the
 	// complete entry is the function's symbol; a constructor's base entry
 	// is a definition of its own (a destructor's base subobjects use the
@@ -1530,6 +1543,7 @@ private:
 		const sema::VariableEntity* variable, const syntax::Initializer* initializer);
 	bool constant_item(const sema::Type* type, const sema::ConstValue& value, lowir::DataItem& item, uint32_t location);
 	uint32_t member_pointer_items(const sema::ConstValue& value, lowir::DataItem* items, uint32_t location);
+	void demand_constant_constructor(const sema::FunctionEntity* function);
 	void demand_constructions(const syntax::Expr* expr, uint32_t depth);
 	void demand_constructions(const syntax::Initializer* initializer);
 	void demand_initializer_calls(const syntax::Expr* expr, uint32_t depth);

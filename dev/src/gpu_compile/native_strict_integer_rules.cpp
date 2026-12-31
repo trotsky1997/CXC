@@ -75,7 +75,7 @@ bool enum_parameter_comparison(const lowir::FunctionBody& body,lowir::InstId sel
     const auto& cmp=body.instructions[selected];
     if(cmp.op!=Opcode::Compare||cmp.type!=byte||cmp.flags||cmp.extra_count||
        cmp.result>=body.temps.size()||body.temps[cmp.result].type!=Type::scalar(K::I64)||
-       (cmp.sub!=uint8_t(C::Eq)&&cmp.sub!=uint8_t(C::Ne))||
+       (cmp.sub!=uint8_t(C::Eq)&&cmp.sub!=uint8_t(C::Ne)&&cmp.sub!=uint8_t(C::Ule))||
        !cmp.ops[0].is(ValueKind::Temp)||cmp.ops[0].index>=body.temps.size()||
        !cmp.ops[1].is(ValueKind::Integer)||cmp.ops[1].index>=body.literals.size()||
        body.literals[cmp.ops[1].index].high||body.literals[cmp.ops[1].index].low>255||
@@ -361,7 +361,7 @@ NativeIntegerRuleResult check_native_integer_rules(const lowir::FunctionBody& bo
                 }else {
                     if(!spend(body.instructions.size()))return out;
                     proved=enum_parameter_comparison(body,id);
-                    if(!proved)fail(id,"CXN0001","enum equality lacks exact actual single-spill unsigned-byte parameter comparison");
+                    if(!proved)fail(id,"CXN0001","enum test lacks exact actual single-spill unsigned-byte parameter comparison");
                 }
                 if(proved){++out.enum_comparisons;++out.proved;out.proved_instructions.push_back(id);}
             }else if(signed_wide&&source_operations&&source_operations->count(id)&&op==Opcode::Unary&&type==Type::scalar(K::I64)) {

@@ -4,12 +4,15 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "sema/native_strict_parser_source.h"
 #include "sema/native_strict_allocation_source.h"
 #include "sema/native_expected_projection_plan.h"
 namespace syntax { struct TranslationUnit; struct Expr; struct ClassSpecifier; struct DeductionGuideDecl; }
 namespace sema {
 struct SemanticGraph;
 struct Entity;
+struct ClassEntity;
+struct Type;
 struct FunctionEntity;
 struct VariableEntity;
 struct DataMember;
@@ -24,16 +27,54 @@ struct NativeStrictScopeFinding
     bool unsupported = false;
 };
 struct NativeStrictTlsIdentity {const VariableEntity* variable;uint32_t initial_bits;bool unsigned_value;std::size_t reads=0,writes=0;};
-struct NativeStrictObjectIdentity { const FunctionEntity* function; const VariableEntity* variable; bool wide_record=false; const DataMember* mixed_union_active=nullptr; };
+enum class NativeStrictEmptyInit : uint8_t { None, Default, Value };
+struct NativeStrictObjectIdentity {
+    const FunctionEntity* function;
+    const VariableEntity* variable;
+    bool wide_record=false;
+    const DataMember* mixed_union_active=nullptr;
+    NativeStrictEmptyInit empty_init=NativeStrictEmptyInit::None;
+};
 struct NativeStrictMutableReferenceIdentity {const FunctionEntity* function;const VariableEntity* reference;const VariableEntity* owner;};
 struct NativeStrictMutableBoolParameter {const FunctionEntity* function;uint32_t parameter;};
 struct NativeStrictMutableBoolCall {const FunctionEntity* caller;const FunctionEntity* callee;const VariableEntity* owner;};
-struct NativeStrictEnumParameter {const FunctionEntity* function;const Entity* parameter;};
+struct NativeStrictEnumParameter {
+    const FunctionEntity* function;
+    const Entity* parameter;
+    const syntax::Expr* undemanded_test=nullptr;
+};
 struct NativeStrictArrayViewParameter {const FunctionEntity* function;uint32_t parameter;};
 struct NativeStrictArrayViewCall {const FunctionEntity* caller;const FunctionEntity* callee;const VariableEntity* owner;};
 struct NativeStrictArrayViewRead {const FunctionEntity* function;uint32_t offset;};
 struct NativeStrictIntegerCandidate {const FunctionEntity* function;const syntax::Expr* expression;};
 struct NativeStrictCallEdge {const FunctionEntity* caller; const FunctionEntity* callee; uint32_t location;};
+
+// Complete, same-graph definitions. Source and LowIR keep separate
+// identities; the driver joins them before the semantic unit expires.
+struct NativeStrictBytePlan {
+    const ClassEntity* record=nullptr;
+    std::vector<const DataMember*> fields;
+    std::vector<const Type*> enumerations;
+    std::vector<const FunctionEntity*> functions;
+    struct Call {const FunctionEntity* caller;const FunctionEntity* callee;const syntax::Expr* expression;};
+    struct Aggregate {const FunctionEntity* function;const syntax::Expr* expression;const ClassEntity* record;};
+    struct Local {const FunctionEntity* function;const VariableEntity* variable;const syntax::Expr* initializer;};
+    std::vector<Local> locals;
+    struct Literal {const FunctionEntity* function;const syntax::Expr* expression;std::string bytes;};
+    std::vector<Call> calls;
+    std::vector<Aggregate> aggregates;
+    std::vector<Literal> literals; // decoded payloads, excluding the terminating NUL
+    std::size_t inputs=0,outputs=0,switches=0,cases=0,returns=0,field_reads=0,selector_functions=0;
+};
+struct NativeStrictIntegralPlan {
+    const ClassEntity* record=nullptr;
+    const Type* enumeration=nullptr;
+    std::vector<const FunctionEntity*> functions;
+    struct Call {const FunctionEntity* caller;const FunctionEntity* callee;const syntax::Expr* expression;};
+    std::vector<Call> calls;
+    std::vector<NativeStrictIntegerCandidate> operations,aggregates;
+    std::size_t inputs=0,outputs=0,forwarded=0,switches=0,cases=0,returns=0,assignments=0;
+};
 // Actual same-unit source identities: no general semantic or ABI recipe.
 struct NativeStrictUnexpectedPlan {
     const FunctionEntity* function=nullptr;
@@ -68,8 +109,12 @@ struct NativeStrictExpectedProviderSource {
 };
 struct NativeStrictScopeResult
 {
+    NativeParserSource parser{};
+    NativeParserForwardSource parser_forward{};
+    NativeParserInterface parser_interface{};
     NativeStrictExpectedProviderSource expected_provider_source{};
     bool expected_provider_lowir_pending=false;
+    bool empty_translation_unit=false;
     std::vector<NativeStrictScopeFinding> findings;
     std::vector<NativeStrictUnexpectedPlan> unexpected_local_plans;
     bool unexpected_lowir_pending=false;
@@ -77,12 +122,65 @@ struct NativeStrictScopeResult
     std::size_t provisional_allocation_role_declarations=0;
     // Actual typed body entities checked, consumed while SemanticGraph lives.
     std::vector<const FunctionEntity*> checked_functions;
+    // Subset of checked_functions with checked by-value pair signatures and
+    // bodies. One selected direct edge per source call, while the graph lives.
+    std::vector<const FunctionEntity*> checked_pair_functions;
+    std::vector<NativeStrictCallEdge> pair_calls;
+    NativeStrictIntegralPlan integral;
+    NativeStrictBytePlan bytes;
     std::vector<const FunctionEntity*> checked_static_members;
+    // An exact, closed family of checked but non-executable definitions.
+    const VariableEntity* borrowed_table=nullptr;
+    const FunctionEntity* borrowed_lookup=nullptr;
+    std::size_t borrowed_table_uses=0;
+    std::vector<const FunctionEntity*> unused_terminators;
+    std::vector<const FunctionEntity*> dormant_view_methods;
+    std::vector<const FunctionEntity*> dormant_decimal_methods;
+    std::size_t dormant_view_failure_calls=0;
+    std::vector<const FunctionEntity*> inline_owner_functions;
+    std::size_t inline_owner_classes=0,inline_owner_instances=0,inline_owner_calls=0;
+    std::vector<const FunctionEntity*> dormant_predicates;
+    std::size_t dormant_enum_unions=0,dormant_enum_points=0,dormant_enum_ranges=0,dormant_guarded_reads=0;
+    std::vector<const FunctionEntity*> dormant_searches;
+    std::size_t dormant_search_edges=0;
+    // Only complete if the lowering owner independently verifies absence.
+    std::vector<const FunctionEntity*> dormant_exception_functions;
+    std::vector<const FunctionEntity*> dormant_text_fold;
+    std::vector<const FunctionEntity*> dormant_scalar_projections;
+    std::vector<const FunctionEntity*> dormant_adapter_functions;
+    std::size_t dormant_adapter_edges=0,dormant_adapter_roots=0;
+    std::vector<const FunctionEntity*> dormant_string_functions;
+    std::vector<const VariableEntity*> dormant_string_limits;
+    std::size_t dormant_string_edges=0,dormant_string_incoming=0,dormant_string_roots=0;
+    std::vector<const FunctionEntity*> dormant_float_functions;
+    std::size_t dormant_float_edges=0;
+    std::size_t dormant_exception_edges=0;
+    // The declaration proof is provisional until the lowering owner
+    // independently confirms no issued symbol or function entry.
+    std::vector<const FunctionEntity*> dormant_shared_functions;
+    std::size_t dormant_shared_forms=0,dormant_shared_requests=0,dormant_shared_alias_requests=0;
+    std::vector<const FunctionEntity*> dormant_unique_functions;
+    std::size_t dormant_unique_formations=0,dormant_unique_keys=0;
+    const FunctionEntity *dormant_throw_helper=nullptr,*dormant_throw_constructor=nullptr;
+    std::vector<const FunctionEntity*> dormant_count_functions;
+    const VariableEntity* dormant_count_limit=nullptr;
+    std::size_t dormant_count_edges=0,dormant_count_links=0,dormant_count_atomics=0,dormant_count_callbacks=0;
+    std::vector<const FunctionEntity*> dormant_text_functions,dormant_text_callees,dormant_text_bridges,dormant_text_relays;
+    std::vector<const VariableEntity*> dormant_text_tables;
+    std::size_t dormant_text_calls=0,dormant_text_literals=0;
     std::vector<NativeStrictCallEdge> static_member_calls;
     std::vector<NativeStrictObjectIdentity> checked_objects;
     std::size_t mixed_union_pattern_checks=0,mixed_union_concrete_checks=0,mixed_union_lifetime_checks=0,mixed_union_reads=0;
     std::size_t mixed_union_value_lifetimes=0,mixed_union_error_lifetimes=0;
     std::vector<NativeStrictTlsIdentity> checked_tls;
+    std::vector<const VariableEntity*> value_only_constants;
+    // Empty tag identities have no value-read permission and no payload.
+    std::vector<const VariableEntity*> inline_tags;
+    struct OrderingValue { const VariableEntity* variable; uint64_t bits; };
+    std::vector<OrderingValue> ordering_values;
+    std::vector<const VariableEntity*> boolean_members;
+    std::vector<const FunctionEntity*> constant_object_bodies;
+    std::vector<const VariableEntity*> unmaterialized_constants;
     std::vector<NativeStrictCallEdge> runtime_edges;
     std::vector<NativeStrictMutableReferenceIdentity> mutable_references;
     std::vector<const FunctionEntity*> arithmetic_functions;
@@ -90,12 +188,16 @@ struct NativeStrictScopeResult
     std::vector<NativeStrictMutableBoolParameter> mutable_bool_parameters;
     std::vector<NativeStrictMutableBoolCall> mutable_bool_calls;
     // Distinct closed view source identities; no generic pointer admission.
+    std::size_t selector_edges=0,selector_calls=0,selector_expressions=0,selector_initializers=0;
+    std::vector<const FunctionEntity*> dormant_selectors;
     std::vector<NativeStrictEnumParameter> enum_parameters;
     std::vector<NativeStrictArrayViewParameter> array_view_parameters;
     std::vector<NativeStrictArrayViewCall> array_view_calls;
     std::vector<NativeStrictArrayViewRead> array_view_reads;
     std::size_t array_view_parameter_checks=0,array_view_argument_checks=0,array_view_read_checks=0;
     std::size_t inert_record_declaration_checks=0,inert_record_field_checks=0,inert_record_bytes=0,inert_record_demand_checks=0;
+    std::size_t inert_record_embedded_fields=0,inert_record_embedded_bytes=0;
+    std::size_t numeric_trait_classes=0,numeric_trait_values=0,numeric_trait_functions=0;
     std::size_t type_only_template_checks=0,type_only_template_alias_checks=0,type_only_template_partial_checks=0,type_only_template_demand_checks=0;
     std::size_t type_only_selector_empty_primary_checks=0;
     std::size_t same_type_primary_checks=0,same_type_partial_checks=0,same_type_concrete_checks=0,same_type_value_checks=0;
@@ -160,6 +262,7 @@ struct NativeStrictScopeResult
     std::size_t runtime_function_checks = 0, runtime_call_checks = 0, noexcept_function_checks = 0, noexcept_expression_checks = 0;
     std::size_t sdk_inert_type_alias_checks = 0;
     std::size_t sdk_inert_opaque_alias_checks=0,sdk_inert_opaque_forward_checks=0,sdk_inert_opaque_demand_checks=0;
+    std::size_t enum_bitwise_declaration_checks=0;
     std::size_t byte_bridge_declaration_checks=0,byte_service_class_checks=0,byte_service_declaration_checks=0;
     std::size_t static_member_class_checks=0,static_member_declaration_checks=0,static_member_body_checks=0,static_member_runtime_calls=0,static_member_demand_checks=0;
     std::size_t borrow_summary_functions=0, borrow_parameter_checks=0, borrow_argument_checks=0;
@@ -178,7 +281,9 @@ bool MayObserveUnexpectedLocalSource(const syntax::TranslationUnit&,const Semant
 NativeStrictScopeResult CheckNativeStrictScope(const syntax::TranslationUnit&,
                                                uint32_t builtin_begin, uint32_t builtin_end, const SemanticGraph& graph, unsigned edition, Analyzer& analyzer,
                                                const NativeStrictSummarySet* summaries=nullptr,
-                                               const NativeAllocationRoleSource* allocation_role=nullptr);
+                                               const NativeAllocationRoleSource* allocation_role=nullptr,
+                                               // Only the driver joining this exact plan through machine proof.
+                                               bool byte_pipeline=false,bool parser_forward=false);
 NativeStrictScopeResult CheckNativeStrictUnexpectedSourceRules(const syntax::TranslationUnit&,
     uint32_t builtin_begin,uint32_t builtin_end,const SemanticGraph&,unsigned edition,Analyzer&,
     const NativeStrictUnexpectedPlan& exact,bool observe_lowir=false);

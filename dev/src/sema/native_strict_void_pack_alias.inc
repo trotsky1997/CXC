@@ -39,5 +39,6 @@
                !stand->type||stand->type->kind!=TypeKind::Class||stand->type->entity!=stand||!checked_type(stand->type)||
                (entry->tag&&entry->tag->entity==stand))return false;
         }
+        checked_void_packs_.insert(ae);
         ++out_.type_only_void_pack_alias_checks;return true;
     }

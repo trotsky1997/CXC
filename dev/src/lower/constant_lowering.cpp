@@ -51,6 +51,16 @@ const sema::ConstValue* ProgramLowering::initialization_value(
 	return analyzer_->constant_initialization(variable, initializer);
 }
 
+void ProgramLowering::demand_constant_constructor(const sema::FunctionEntity* function)
+{
+	// A constant image has no call relocation to an inline constexpr
+	// constructor. Real runtime calls and explicit instantiations demand
+	// their own entries. Keep the course view and forced definitions.
+	if (!object_mode_ || !function->is_constexpr || !function->is_inline || function->used ||
+		function->explicit_instantiation || function->explicit_specialization)
+		demand(function);
+}
+
 void ProgramLowering::demand_constructions(const syntax::Expr* expr, uint32_t depth)
 {
 	// The constructors a constant-initialized object's initializer names
@@ -64,11 +74,11 @@ void ProgramLowering::demand_constructions(const syntax::Expr* expr, uint32_t de
 	if (facts->entity != nullptr && facts->entity->kind == sema::EntityKind::Function &&
 		static_cast<const sema::FunctionEntity*>(facts->entity)->constructor &&
 		!static_cast<const sema::FunctionEntity*>(facts->entity)->trivial)
-		demand(static_cast<const sema::FunctionEntity*>(facts->entity));
+		demand_constant_constructor(static_cast<const sema::FunctionEntity*>(facts->entity));
 	const sema::Conversion* conversion = facts->conversion;
 	if (conversion != nullptr && conversion->constructor != nullptr && conversion->constructor->constructor &&
 		!conversion->constructor->trivial)
-		demand(conversion->constructor);
+		demand_constant_constructor(conversion->constructor);
 	switch (expr->kind)
 	{
 	case syntax::ExprKind::BracedInit:

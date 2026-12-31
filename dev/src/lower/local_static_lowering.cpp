@@ -122,7 +122,7 @@ lowir::SymbolId ProgramLowering::local_static(const sema::VariableEntity* variab
 	if (outcome.evaluated && !destroyed)
 	{
 		if (variable->constructor != nullptr && !variable->constructor->trivial)
-			demand(variable->constructor);
+			demand_constant_constructor(variable->constructor);
 		demand_constructions(initializer);
 	}
 	guard = lowir::kNoId;

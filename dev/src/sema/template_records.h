@@ -57,6 +57,9 @@ struct TemplateHead
 	const Type* shape;
 	const DeductionHeadOrigins* deduction_origins;
 	TemplateTarget target;
+	// For alias templates, distinguish the exact number of requests
+	// (including cache hits) below UINT8_MAX. Saturation is not exact.
+	uint8_t alias_requests;
 };
 
 // Implicit deduction guides join a class head and constructor head. Defaults
@@ -231,6 +234,10 @@ struct ClassTemplateFacts
 	uint64_t partial_positions;
 	ClassEntity* partial;
 	FactState definition_state;
+	// The same canonical dependent argument list can occur in unrelated
+	// declarations. Count exact repeat hits up to saturation. Strict
+	// rejects saturated counts rather than accepting unknown extra uses.
+	uint8_t dependent_repeats;
 	TemplateHead* head;
 	const syntax::ClassSpecifier* definition;
 	Scope* definition_parameters;
@@ -271,7 +278,9 @@ struct VariableTemplateFacts
 	bool demanded;
 	// An explicit instantiation definition names it (14.7.2p1, p8): its
 	// unit defines it, used or not.
-	bool explicit_definition;
+	bool explicit_definition : 1;
+	// Saturate repeated specialization keys without retaining a use list.
+	uint8_t specialization_repeats;
 	// A variable template declared with auto whose initializer is
 	// dependent: the decl-specifiers' cv and (`auto_type`) the declared
 	// type holding auto, from which each specialization deduces its type

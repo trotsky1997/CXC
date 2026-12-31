@@ -1,4 +1,6 @@
 #include "native/object/native_strict_abi.h"
+#include "native/object/native_strict_parser_forward.h"
+#include "gpu_compile/native_strict_parser_lowir.hpp"
 #include "native/object/native_program_caller_abi.hpp"
 #include "native/object/native_program_candidate_machine.hpp"
 #include "native/object/native_program_entry_abi.hpp"
@@ -200,6 +202,7 @@ private:
 	std::vector<uint32_t> object_symbol_;
 	std::vector<uint32_t> by_name_; // NameId -> non-local object symbol
 	std::vector<CodeRange> ranges_;
+	std::vector<NativeStrictTransferPlan> strict_transfers_;
 	std::vector<PendingRelocation> pending_;
 	std::vector<uint32_t> grouped_; // image symbols with their own COMDAT section
 	// Host EH tables: per function, the pools, the DW.ref cells (target
@@ -260,6 +263,27 @@ ObjectCompiler::ObjectCompiler(lowir::Program& program, ObjectStats& stats, EhMo
 	  cold_sections_(optimization_level >= 1 && target == Target::Linux)
 {
 	image_.target = target;
+    if(stats_.parser_forward&&(stats_.parser_abi||stats_.parser_forward->bound||
+       !stats_.parser_forward->lowir||!stats_.parser_forward->provider||
+       !stats_.parser_forward->provider->observed()))
+        throw BackendError("Strict forwarder needs one already verified same-process parser provider");
+    if((stats_.parser_abi||stats_.parser_forward)&&(!stats_.strict_machine||optimization_level!=0||target!=Target::Linux||
+        eh_model!=EhModel::Course||compile_device!=cxc::gpu_compile::Device::cpu||
+        stats_.candidate_machine||stats_.arithmetic_abi||stats_.program_caller_abi.observed()||
+        (stats_.parser_abi&&(stats_.parser_abi->bound||!stats_.parser_abi->contracts))||
+        code_options.assembly_text||
+        stats_.provisional_allocation_abi.function!=UINT32_MAX||
+        stats_.provisional_allocation_abi.allocate!=UINT32_MAX||stats_.provisional_allocation_abi.release!=UINT32_MAX||
+        stats_.expected_provider_abi_entries||stats_.abi_functions||stats_.abi_calls||
+        stats_.abi_parameter_checks||stats_.abi_return_checks||stats_.abi_register_arguments||
+        stats_.abi_stack_arguments||stats_.abi_stack_argument_bytes))
+        throw BackendError("Strict parser needs isolated O0 Linux x64 Course CPU emission");
+    if(stats_.parser_abi||stats_.parser_forward)for(const auto& provider:stats_.expected_provider_abi)
+        if(provider.function!=UINT32_MAX)throw BackendError("Strict parser cannot share a provider profile");
+    if(stats_.arithmetic_abi&&(!stats_.strict_machine||optimization_level!=0||target!=Target::Linux||
+        eh_model!=EhModel::Course||compile_device!=cxc::gpu_compile::Device::cpu||
+        stats_.candidate_machine||code_options.assembly_text))
+        throw BackendError("Strict arithmetic needs ordinary O0 Linux x64 Course CPU emission");
 	selector_.set_target(target);
     selector_.set_static_elf_tls(target==Target::Linux);
 	if (target_model::is_i386(target))
@@ -638,7 +662,13 @@ void ObjectCompiler::function(lowir::SymbolId symbol)
         }
         if(candidate&&((candidate_role==NativeProgramEntryRole::provider)!=(provider!=nullptr)||allocation))
             throw BackendError("candidate own provider ABI identity");
-        const auto proof=ValidateNativeStrictAbi(program_,symbol,mir_,allocation,provider,scoped);
+        if((stats_.parser_abi||stats_.parser_forward)&&(allocation||provider||candidate))
+            throw BackendError("Strict parser cannot share another ABI authority");
+        auto proof=stats_.parser_forward?
+            ValidateNativeStrictParserForwardAbi(program_,symbol,mir_,*stats_.parser_forward):
+            stats_.parser_abi?
+            ValidateNativeStrictParserAbi(program_,symbol,mir_,*stats_.parser_abi->contracts):
+            ValidateNativeStrictAbi(program_,symbol,mir_,allocation,provider,scoped,stats_.arithmetic_abi);
         if(provider&&proof.supported())++stats_.expected_provider_abi_entries;
         stats_.abi_functions+=proof.functions;
         stats_.abi_calls+=proof.calls;
@@ -649,6 +679,7 @@ void ObjectCompiler::function(lowir::SymbolId symbol)
         stats_.abi_stack_argument_bytes+=proof.stack_argument_bytes;
         if(!proof.supported())
             throw BackendError(std::string("unsupported native ABI proof for ")+program_.spelling(program_.symbols[symbol].name)+": "+proof.unsupported);
+        strict_transfers_.push_back(std::move(proof.transfers));
     };
 	if (!stats_.clocks && !stats_.census)
 	{
@@ -1726,8 +1757,23 @@ void ObjectCompiler::finish(ObjectFile& out)
         if(symbol<program_.symbols.size()&&symbol<object_symbol_.size()&&object_symbol_[symbol])
             stats_.program_layout_object_symbol=object_symbol_[symbol];
     }
-    for(const auto& range:ranges_) {
+    // Bind by emission index before pruning. A synthesized or missing range
+    // cannot shift the ABI transcript onto another retained function.
+    if(stats_.strict_machine&&strict_transfers_.size()!=ranges_.size())
+        throw BackendError("native Strict emitted range lacks final MIR transfer plan");
+    if((stats_.parser_abi||stats_.parser_forward)&&(ranges_.size()!=(stats_.parser_abi?7u:1u)||
+       !stats_.pruned_machine_symbols.empty()||!stats_.retained_machine_ranges.empty()))
+        throw BackendError("Strict parser must own every emitted range exactly once");
+    if(stats_.arithmetic_abi&&(stats_.arithmetic_abi->functions.size()!=ranges_.size()||
+       !stats_.pruned_machine_symbols.empty()||!stats_.retained_machine_ranges.empty()))
+        throw BackendError("Strict arithmetic must own every emitted range exactly once");
+    for(std::size_t i=0;i<ranges_.size();++i) {
+        const auto& range=ranges_[i];
+        if(stats_.strict_machine&&strict_transfers_[i].owner!=range.symbol)
+            throw BackendError("native Strict emitted range and final MIR owner differ");
         if(range.dropped) {
+            if(stats_.parser_abi||stats_.parser_forward)throw BackendError("Strict parser cannot drop checked owners");
+            if(stats_.arithmetic_abi)throw BackendError("Strict arithmetic cannot drop checked owners");
             if(stats_.strict_machine||stats_.selected_caller_abi.observed()) stats_.pruned_machine_symbols.push_back(range.symbol);
             continue;
         }
@@ -1735,6 +1781,24 @@ void ObjectCompiler::finish(ObjectFile& out)
         if(stats_.strict_machine||stats_.selected_caller_abi.observed())
             stats_.retained_machine_ranges.push_back({range.symbol,object_symbol(range.symbol),
                 range.section,range.base,range.end-range.start});
+        if(stats_.strict_machine) {
+            auto& plan=strict_transfers_[i];
+            for(auto& call:plan.calls) {
+                // A missing fixup must not be repaired by creating a symbol.
+                if(call.target>=program_.symbols.size()||call.target>=object_symbol_.size()||
+                   !object_symbol_[call.target])
+                    throw BackendError("native Strict final MIR target lacks placed object identity");
+                call.object_symbol=object_symbol_[call.target];
+            }
+            stats_.retained_machine_ranges.back().transfers=std::move(plan);
+        }
+    }
+    if(stats_.parser_forward&&!BindNativeStrictParserForward(program_,out,object_symbol_,
+                                                              stats_.retained_machine_ranges,*stats_.parser_forward))
+        throw BackendError("Strict parser forwarder lost its unique strong target or caller");
+    if(stats_.parser_abi&&!BindNativeStrictParserMachine(program_,out,object_symbol_,
+                                                         stats_.retained_machine_ranges,*stats_.parser_abi)) {
+        throw BackendError("Strict parser placement differs from selected roles and direct edges");
     }
 	stats_.sections = out.sections.size() - 1;
 	stats_.symbols = out.symbols.size() - 1;
@@ -1876,6 +1940,8 @@ void recover_jump_thunks(lowir::Program& program, EhModel eh_model)
 			program.jump_thunks.push_back(thunk);
 	}
 }
+
+#include "native/object/native_strict_parser_export.inc"
 
 bool compile_object(lowir::Program& program, object::ObjectFile& out, std::string& error, ObjectStats* stats,
 	EhModel eh_model, int optimization_level, bool position_independent, Target target, bool red_zone,

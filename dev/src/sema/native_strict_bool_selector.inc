@@ -28,11 +28,11 @@
         return plain_name(n)&&!n->global&&n->components.size==1&&n->last().identifier==name;
     }
     bool selector_bool_head(const TemplateParameter* wp,const TemplateParameterEntity* p,
-                            const Scope* scope,bool named) {
-        if(!wp||wp->kind!=TemplateParameterKind::NonType||wp->pack||wp->default_type||wp->default_value||
+                            const Scope* scope,bool named,uint32_t index=0,const Expr* initial=nullptr) {
+        if(!wp||wp->kind!=TemplateParameterKind::NonType||wp->pack||wp->default_type||wp->default_value!=initial||
            wp->specifiers.size!=1||wp->specifiers[0].kind!=DeclSpecKind::Keyword||
            wp->specifiers[0].keyword!=TokenKind::KW_BOOL||
-           !p||!p->non_type||p->pack||p->template_template||p->index!=0||!p->canonical||!p->type||
+           !p||!p->non_type||p->pack||p->template_template||p->index!=index||!p->canonical||!p->type||
            !p->value_type||p->value_type->kind!=TypeKind::Fundamental||p->value_type->fundamental!=FundamentalType::Bool||
            p->value_type->cv||!checked_type(p->value_type)||!checked_type(p->type)||
            !scope||scope->kind!=ScopeKind::TemplateParameters)return false;
@@ -93,7 +93,7 @@
             b->entity&&b->entity->kind==EntityKind::Typedef&&b->entity->owner==scope&&b->declared_in==scope&&
             same_type(b->type,b->entity->type)&&same_type(b->type,p->type);
     }
-    bool type_only_bool_selector(const TemplateDecl& t) {
+    bool type_only_bool_selector(const TemplateDecl& t,const Scope* guard_owner=nullptr) {
         const auto* list=t.parameters;const auto* d=t.declaration;
         if(!list||TemplateConstraint(t)||!d||d->kind!=DeclKind::Class)return false;
         const auto head_count=list->parameters.size;
@@ -105,7 +105,7 @@
            !w->name||w->name->global||w->name->dependent_qualifier||w->name->components.size!=1||
            w->name->last().kind!=NameComponentKind::Identifier||w->name->last().template_keyword||w->members.size>1)return false;
         const bool partial=w->name->last().has_arguments;
-        if((!partial&&(head_count<2||list->parameters[0]->kind!=TemplateParameterKind::NonType))||
+        if((!partial&&!guard_owner&&(head_count<2||list->parameters[0]->kind!=TemplateParameterKind::NonType))||
            (partial&&(!w->members.size||(head_count>2)||w->name->last().arguments.size!=head_count+1)))return false;
         const auto* cls=selector_definition(w,t.location);
         const auto* f=cls?cls->templ:nullptr;const auto* h=f?f->head:nullptr;
@@ -121,6 +121,10 @@
            h->count!=head_count||h->trailing_pack!=head_count||!h->parameters)return false;
         const auto* entry=graph_.names.find(cls->owner,cls->name);const auto* tag=entry?entry->tag:nullptr;
         if(!tag||!IsClassTemplate(tag)||tag->declared_in!=cls->owner||tag->name!=cls->name)return false;
+        if(guard_owner) {
+            if(head_count==(partial?1u:2u))return enum_selector_class(t,guard_owner,cls,tag,partial);
+            return integral_guard_class(t,guard_owner,cls,tag,partial);
+        }
         const bool enable=partial?head_count==1:head_count==2;
         const auto start=partial?0u:1u;
         if(!partial) {
@@ -167,7 +171,7 @@
         if(partial)++out_.type_only_template_partial_checks;
         return true;
     }
-    bool type_only_bool_selector_alias(const TemplateDecl& t) {
+    bool type_only_bool_selector_alias(const TemplateDecl& t,const Scope* guard_owner=nullptr) {
         const auto* list=t.parameters;const auto* d=t.declaration;
         if(!list||TemplateConstraint(t)||!d||d->kind!=DeclKind::Alias||
            (list->parameters.size!=2&&list->parameters.size!=3))return false;
@@ -184,6 +188,7 @@
         if(!entry||entry->type!=b||!h||h->count!=count||h->trailing_pack!=count||!h->parameters||a->discarded||
            (h->defaults&&h->defaults[0])||(h->default_values&&h->default_values[0]))return false;
         const auto* p=h->parameters[0];const auto* scope=p?p->owner:nullptr;
+        if(guard_owner)return integral_guard_alias(t,guard_owner,b,a,scope);
         if(!scope||scope->parent!=b->declared_in||
            !selector_bool_head(list->parameters[0],p,scope,true))return false;
         for(uint32_t i=1;i<count;++i)

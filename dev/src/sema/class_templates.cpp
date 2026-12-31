@@ -240,6 +240,7 @@ TemplateHead* Analyzer::template_head(
 	head->shape = nullptr;
 	head->deduction_origins = nullptr;
 	head->target = TemplateTarget::Type;
+	head->alias_requests = 0;
 	head->trailing_pack = head->count != 0 && parameters.back()->pack ? head->count - 1 : head->count;
 	head->ordinal = definition_point();
 	if (cxx20_ && (HasTypeConstraints(list) || (current_template_constraint() != nullptr && &list == template_list_)))
@@ -1557,7 +1558,14 @@ ClassEntity* Analyzer::class_specialization(
 	++graph_.class_template_requests;
 	if (Entity** found = specializations_.find(probe)) {
 		++graph_.class_template_hits;
-		return static_cast<ClassEntity*>(*found);
+		auto* result = static_cast<ClassEntity*>(*found);
+		auto* prior = result->templ;
+		// Retain the same bounded field for the two disjoint domains.
+		// An opaque alias of a concrete specialization can also be formed
+		// elsewhere. Strict may only consume an exactly reconciled key.
+		if (prior && prior->dependent_repeats < UINT8_MAX)
+			++prior->dependent_repeats;
+		return result;
 	}
 	ClassEntity* entity = new_class(templ->key, templ->name, templ->owner);
 	ClassTemplateFacts* facts = class_template_facts(entity, TemplateRole::Specialization);
@@ -1665,7 +1673,15 @@ Binding* Analyzer::template_id_binding(const Binding* found, const syntax::NameC
 		const SpecializationKey given = SpecializationKey{ templ, arguments.data(),
 			static_cast<uint32_t>(arguments.size()) };
 		if (Entity** found_given = specializations_.find(given))
+		{
 			specialization = static_cast<ClassEntity*>(*found_given);
+			// This short-key hit bypasses class_specialization. It is
+			// nevertheless a second use of the same concrete or dependent
+			// class, just as if all arguments had been spelled out again.
+			auto* facts = specialization->templ;
+			if (facts && facts->dependent_repeats < UINT8_MAX)
+				++facts->dependent_repeats;
+		}
 		else
 		{
 			SpecializationKey key = given;

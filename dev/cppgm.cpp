@@ -643,6 +643,7 @@ bool consume_toolchain_option(const vector<string>& args, size_t& i)
 {
 	if (starts_with(args[i], "--compile-device=") || starts_with(args[i], "--emit-link-facts=") ||
         starts_with(args[i],"--native-shared-library=") || starts_with(args[i],"--native-library-path=") ||
+        starts_with(args[i],"--strict-provider=") || starts_with(args[i],"--strict-provider-dir=") ||
 		args[i]=="--strict-program" || starts_with(args[i],"--strict-module-program=") || starts_with(args[i],"--ownership-facts=") || starts_with(args[i], "--emit-compile-facts=") || starts_with(args[i], "--emit-program-facts=") || starts_with(args[i], "--module-provider=") ||
         args[i]=="--module-ordinary" || starts_with(args[i],"--module-recheck-private=") || starts_with(args[i],"--module-recheck-facts=") || starts_with(args[i], "--module-query-facts=") || starts_with(args[i], "--module-bmi=") || starts_with(args[i], "--module-facts=") ||
         starts_with(args[i],"--module-batch=") || starts_with(args[i],"--module-batch-facts=") ||

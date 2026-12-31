@@ -1343,6 +1343,8 @@ const Type* Analyzer::alias_specialization(const AliasTemplateEntity* alias, Typ
 	// 14.5.7p2: the aliased type with the template arguments substituted for
 	// the alias template's parameters, defaults supplied (14.1p9); once per
 	// (alias template, canonical arguments).
+	if (alias->head->alias_requests < UINT8_MAX)
+		++alias->head->alias_requests;
 	const TemplateHead* head = alias->head;
 	default_template_arguments(head, arguments, location);
 	if (failed())

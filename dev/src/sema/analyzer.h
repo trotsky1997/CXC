@@ -60,6 +60,45 @@ public:
 	~Analyzer();
     void observe_instantiations(cxc::support::PhaseCounter* value) { instantiation_time_=value; }
 
+    // The ordinary emission demand list is a set per epoch. Strict needs
+    // the actual origin of every use, including repeated uses in distinct
+    // namespace inline bodies that share the same root epoch.
+    struct NativeFunctionUse {
+        const FunctionEntity* caller;
+        const FunctionEntity* target;
+        bool call;
+        // For a directly resolved call, retain its source expression
+        // even if the semantic consumer is an uninstantiated pattern.
+        // An unknown origin never authorizes a dormant call.
+        const syntax::Expr* expression;
+    };
+    // Observe requests as well as misses. Multiple consumers may
+    // share one cached concept value, including a failed substitution.
+    struct NativeConstraintUse {
+        const FunctionEntity* caller;
+        const ConstraintPredicate* predicate;
+        const ConceptEvaluation* evaluation;
+        uint32_t location;
+        bool hit;
+    };
+    const std::vector<NativeConstraintUse>* native_constraint_uses() const {
+        return native_use_observer_&&!native_constraint_overflow_?&native_constraints_:nullptr;
+    }
+    void observe_native_uses() { native_use_observer_=true; }
+    // Keep the identities of external C object designations. An
+    // unevaluated or deferred use not inside the recorded expression
+    // tree cannot be evidence that a runtime access is safe.
+    struct NativeObjectUse {
+        const VariableEntity* variable;
+        const syntax::Expr* expression;
+    };
+    const std::vector<NativeObjectUse>* native_object_uses() const {
+        return native_use_observer_&&!native_object_overflow_?&native_objects_:nullptr;
+    }
+    const std::vector<NativeFunctionUse>* native_function_uses() const {
+        return native_use_observer_&&!native_use_overflow_?&native_uses_:nullptr;
+    }
+
 	void analyze(const syntax::TranslationUnit& unit,
         const std::vector<NativeModuleImportSpec>* imports=nullptr,
         std::vector<NativeModuleImportBinding>* imported_bindings=nullptr,
@@ -264,6 +303,12 @@ public:
 	static bool OriginalStorageAvailable(const VariableEntity* variable);
 
 private:
+    bool native_use_observer_=false,native_use_overflow_=false;
+    std::vector<NativeFunctionUse> native_uses_;
+    bool native_constraint_overflow_=false;
+    std::vector<NativeConstraintUse> native_constraints_;
+    bool native_object_overflow_=false;
+    std::vector<NativeObjectUse> native_objects_;
     PointerMap native_import_entities_,native_import_names_;
     std::vector<NativeModuleImportCall>* native_import_calls_=nullptr;
     void predeclare_native_imports(const std::vector<NativeModuleImportSpec>&,

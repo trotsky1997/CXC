@@ -283,6 +283,22 @@ bool NativeBatchInputs::current() const
 }
 
 
+bool NativeTuDependencyFacts::headers_covered_by(const NativeTuDependencyFacts& c) const {
+    if(!cacheable()||!c.cacheable()||!strict||!c.strict||edition!=29||c.edition!=29||
+       resource_embed||c.resource_embed||source==c.source||inputs_.size()<2||
+       !input_index_.count(source)||!c.input_index_.count(c.source)||
+       input_index_.count(c.source)||c.input_index_.count(source))return false;
+    for(const auto& f:inputs_) {
+        if(f.path==source)continue;
+        const auto found=c.input_index_.find(f.path);
+        if(found==c.input_index_.end()||c.inputs_[found->second].identity!=f.identity)return false;
+        const auto a=contents_.find(f.identity),b=c.contents_.find(f.identity);
+        if(a==contents_.end()||b==c.contents_.end()||a->second.bytes!=b->second.bytes||
+           a->second.sha256.empty()||a->second.sha256!=b->second.sha256)return false;
+    }
+    return true;
+}
+
 bool NativeTuDependencyFacts::observed_identity(const std::string& path,uint64_t& device,uint64_t& inode,std::string& digest)const {
     std::error_code error;
     auto absolute=std::filesystem::absolute(path,error).generic_string();

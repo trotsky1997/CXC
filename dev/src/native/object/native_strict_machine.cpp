@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "native/object/native_strict_machine.h"
+#include "native/object/native_strict_parser_forward.h"
+#include "gpu_compile/native_strict_parser_forward_lowir.hpp"
+#include "native/object/native_strict_arithmetic.hpp"
 #include "native/object/native_strict_allocation_machine.h"
 #include "native/object/object_file.h"
+#include "native/mir/registers.h"
 
 #include <algorithm>
+#include <bit>
 #include <utility>
 #include <unordered_map>
 #include <unordered_set>
@@ -207,6 +212,75 @@ public:
     }
 };
 
+// Read the fixed-frame addressing actually emitted for the two INTEGER
+// eightbytes. Only the paired frame copy below admits MOVUPS. No general
+// vector, free-standing XMM access or arbitrary indexed address is added.
+using PairKind=NativeStrictPairKind;
+struct PairFrame {
+    const std::vector<uint8_t>& bytes;
+    uint64_t end,body;
+    bool rbp=false,red_zone=false;
+    int32_t bias=0;
+    uint32_t reserve=0;
+
+    bool take(uint64_t& at,uint8_t byte) const {
+        if(at>=end||bytes[at]!=byte)return false;
+        ++at;return true;
+    }
+    bool word(uint64_t& at,uint32_t value) const {
+        for(unsigned i=0;i<4;++i)
+            if(!take(at,static_cast<uint8_t>(value>>(8*i))))return false;
+        return true;
+    }
+    bool adjust(uint64_t& at,uint8_t op) const {
+        const bool small=reserve<=127;
+        return take(at,0x48)&&take(at,small?0x83:0x81)&&take(at,op)&&
+            (small?take(at,static_cast<uint8_t>(reserve)):word(at,reserve));
+    }
+    bool prologue(uint32_t stack,bool leaf) {
+        if(!stack||stack%16||stack>(1u<<20))return false;
+        rbp=take(body,0x55);
+        if(rbp&&(!take(body,0x48)||!take(body,0x89)||!take(body,0xe5)))return false;
+        reserve=stack+(rbp?0:8);
+        auto at=body;
+        if(adjust(at,0xec)) {
+            body=at;
+            bias=rbp?0:static_cast<int32_t>(stack);
+            return true;
+        }
+        if(rbp||!leaf||stack>120)return false;
+        red_zone=true;bias=-8;return true;
+    }
+    bool epilogue(uint64_t at) const {
+        if(rbp) {
+            if(!take(at,0xc9))return false;
+        } else if(!red_zone&&!adjust(at,0xc4))return false;
+        return take(at,0xc3)&&at==end;
+    }
+    bool address(uint64_t& at,uint8_t reg,int32_t home) const {
+        const int32_t disp=home+bias;
+        const unsigned mode=!rbp&&!disp?0:disp>=-128&&disp<=127?1:2;
+        const unsigned modrm=(mode<<6)|((reg&7)<<3)|(rbp?5:4);
+        if(!take(at,static_cast<uint8_t>(modrm))||(!rbp&&!take(at,0x24)))return false;
+        return !mode||(mode==1?take(at,static_cast<uint8_t>(disp)):word(at,static_cast<uint32_t>(disp)));
+    }
+    bool move(uint64_t& at,const NativeStrictPairAccess& access) const {
+        if(access.kind==PairKind::Copy)
+            return take(at,0x0f)&&take(at,0x10)&&address(at,7,access.home)&&
+                   take(at,0x0f)&&take(at,0x11)&&address(at,7,access.destination);
+        const bool load=access.kind==PairKind::Argument||access.kind==PairKind::Return;
+        for(unsigned i=0;i<2;++i) {
+            const auto reg=i?access.second:access.first;
+            if(!take(at,reg>=8?0x4c:0x48)||!take(at,load?0x8b:0x89)||
+               !address(at,reg,access.home+(i?8:0)))return false;
+        }
+        return true;
+    }
+};
+
+#include "native/object/native_strict_arithmetic_machine.inc"
+#include "native/object/native_strict_parser_machine.inc"
+
 class Validator {
     const ObjectFile& object_;
     const std::vector<MachineFunctionRange>& ranges_;
@@ -286,7 +360,58 @@ class Validator {
     }
     bool check_ranges() {
         std::unordered_set<uint32_t> lowir;
+        // A structural-only observation has no MIR ownership at all. Never
+        // accept a mixture of structural ranges and bound Strict ranges.
+        const bool bound=ranges_.front().transfers.owner!=kNone;
+        const bool arithmetic=bool(ranges_.front().transfers.arithmetic);
+        if(arithmetic&&(!bound||allocation_||ranges_.size()>256||(tls_&&!tls_->empty())))
+            return reject("invalid arithmetic machine ownership");
+        std::unordered_set<std::string> arithmetic_names;
+        std::size_t division_owners=0;
+        std::size_t remaining=kMaxEntries;
         for(const auto& r:ranges_) {
+            const auto& plan=r.transfers;
+            if(arithmetic!=bool(plan.arithmetic))
+                return reject("incomplete arithmetic machine ownership",r.object_symbol,r.offset);
+            if(plan.owner!=(bound?r.lowir_symbol:kNone)||(!bound&&!plan.calls.empty())||
+               plan.calls.size()>remaining)
+                return reject("native machine MIR transfer plan ownership or budget",r.object_symbol,r.offset);
+            remaining-=plan.calls.size();
+            if(plan.pairs.empty()!=(plan.frame_bytes==0)||plan.pairs.size()>remaining||
+               (!plan.pairs.empty()&&(!bound||plan.frame_bytes>(1u<<20)||
+                                     (allocation_&&r.lowir_symbol==allocation_->range.lowir_symbol))))
+                return reject("native machine pair ownership or budget",r.object_symbol,r.offset);
+            remaining-=plan.pairs.size();
+            for(std::size_t i=0;i<plan.pairs.size();++i) {
+                const auto& a=plan.pairs[i];
+                const auto home=[&](int32_t pos) {
+                    return pos<=-16&&pos%8==0&&int64_t(pos)>=-int64_t(plan.frame_bytes);
+                };
+                if(a.instruction>=kMaxEntries||!home(a.home)||
+                   (i&&a.instruction<=plan.pairs[i-1].instruction))
+                    return reject("native machine pair frame or order",r.object_symbol,r.offset);
+                if(a.kind==PairKind::Copy) {
+                    const auto delta=int64_t(a.home)-a.destination;
+                    if(!home(a.destination)||(delta>-16&&delta<16))
+                        return reject("native machine pair copy overlap or extent",r.object_symbol,r.offset);
+                } else if(a.kind==PairKind::Return||a.kind==PairKind::Result) {
+                    if(a.first!=mir_model::RAX||a.second!=mir_model::RDX)
+                        return reject("native machine pair result register identity",r.object_symbol,r.offset);
+                } else {
+                    const auto& regs=mir_model::kArgGprs;
+                    bool integer=false;
+                    for(unsigned j=0;j<5;++j)if(a.first==regs[j]&&a.second==regs[j+1])integer=true;
+                    if(!integer||(a.kind!=PairKind::Argument&&a.kind!=PairKind::Entry))
+                        return reject("native machine pair argument register identity",r.object_symbol,r.offset);
+                }
+            }
+            for(std::size_t i=0;i<plan.calls.size();++i) {
+                const auto& site=plan.calls[i];
+                if(site.instruction==kNone||site.target==kNone||!site.object_symbol||
+                   site.object_symbol>=object_.symbols.size()||
+                   (i&&site.instruction<=plan.calls[i-1].instruction))
+                    return reject("native machine final MIR transfer site or order",r.object_symbol,r.offset);
+            }
             if(r.lowir_symbol==kNone||!r.object_symbol||r.object_symbol>=object_.symbols.size()||
                !r.section||r.section>=object_.sections.size()||
                object_.sections[r.section].kind!=SectionKind::Text||!r.size||
@@ -297,10 +422,36 @@ class Validator {
             const auto& s=object_.symbols[r.object_symbol];
             if(s.type!=SymbolType::Function||s.section!=r.section||s.value!=r.offset||s.size!=r.size)
                 return reject("native machine function symbol does not own emitted range",r.object_symbol,r.offset);
+            if(arithmetic) {
+                const auto& p=*plan.arithmetic;
+                const auto divides=p.identity.divisions!=0;
+                if(p.identity.symbol!=r.lowir_symbol||p.name.empty()||!arithmetic_names.insert(p.name).second||
+                   p.name!=object_.symbol_name(r.object_symbol)||s.binding!=(p.local?Binding::Local:p.weak?Binding::Weak:Binding::Global)||
+                   s.visibility!=Visibility::Default||
+                   divides!=bool(division_symbols_&&division_symbols_->count(r.lowir_symbol)))
+                    return reject("arithmetic physical symbol or division owner mismatch",r.object_symbol,r.offset);
+                if(p.identity.role>=NativeStrictArithmeticRole::ByteScalar) {
+                    const auto& code=object_.sections[r.section];
+                    if(p.weak) {
+                        if(code.group>=object_.groups.size()||p.local||r.offset||code.size!=r.size||
+                           object_.groups[code.group].signature!=r.object_symbol||
+                           object_.groups[code.group].sections.size()!=1||
+                           object_.groups[code.group].sections.front()!=r.section)
+                            return reject("weak byte unit lacks its own section group",r.object_symbol,r.offset);
+                    } else if(code.group!=kNoGroup)
+                        return reject("unexpected byte unit code group",r.object_symbol,r.offset);
+                } else if(p.weak||!p.addresses.empty())
+                    return reject("arithmetic function acquired foreign address authority",r.object_symbol,r.offset);
+                division_owners+=divides;
+            }
             by_section_[r.section].push_back(&r);
         }
+        if(arithmetic&&division_symbols_&&division_owners!=division_symbols_->size())
+            return reject("extra arithmetic division owner");
         for(uint32_t i=1;i<object_.symbols.size();++i) {
             const auto& s=object_.symbols[i];
+            if(arithmetic&&s.type==SymbolType::Function&&!symbols_.count(i))
+                return reject("arithmetic function alias or missing owner",i,s.value);
             if(s.type!=SymbolType::Function||s.section==kUndefinedSection||s.section==kAbsoluteSection||s.section==kCommonSection)continue;
             // A defined alias may name the exact same complete code region;
             // no hidden executable object/function bytes are admitted.
@@ -379,7 +530,14 @@ class Validator {
     }
     bool function(const Section& sec,const MachineFunctionRange& range,
                   const std::vector<const Relocation*>& relocs,std::size_t& ri) {
+        if(range.transfers.arithmetic) {
+            ArithmeticReadback readback(range,sec,relocs,ri,symbols_,out_,object_);
+            return readback.run()||reject("arithmetic machine differs from checked final MIR",
+                                          range.object_symbol,readback.offset());
+        }
         const uint64_t end=range.offset+range.size;
+        const bool bound=range.transfers.owner!=kNone;
+        const auto& calls=range.transfers.calls;
         if(allocation_&&range.lowir_symbol==allocation_->range.lowir_symbol) {
             const auto& expected=allocation_->range;
             if(allocation_seen_||range.object_symbol!=expected.object_symbol||range.section!=expected.section||
@@ -391,6 +549,16 @@ class Validator {
             while(ri<relocs.size()&&relocs[ri]->offset<end){++ri;++count;}
             if(count!=checked.relocations)
                 return reject("provisional allocation relocations differ from owned range",range.object_symbol,range.offset);
+            if(bound) {
+                // The exact provider validator above already checks both
+                // concrete instruction fields and the malloc/free symbols.
+                if(calls.size()!=2||calls[0].tail||calls[1].tail||calls[0].target==calls[1].target||
+                   calls[0].object_symbol!=allocation_->allocation_symbol||
+                   calls[1].object_symbol!=allocation_->release_symbol)
+                    return reject("provisional allocation final MIR transfers differ",range.object_symbol,range.offset);
+                out_.direct_transfer_checks+=2;
+                ++out_.transfer_plan_checks;
+            }
             allocation_seen_=true;
             out_.instructions+=checked.instructions;out_.code_bytes+=checked.bytes;
             out_.branch_checks+=checked.branches;++out_.functions;return true;
@@ -398,8 +566,43 @@ class Validator {
         std::vector<uint8_t> starts(static_cast<std::size_t>(range.size),0);
         std::vector<uint64_t> local_targets;
         Transfer final=Transfer::None;
+        std::size_t next_call=0,next_pair=0;
+        const auto& pairs=range.transfers.pairs;
+        PairFrame frame{sec.bytes,end,range.offset};
+        if(!pairs.empty()&&!frame.prologue(range.transfers.frame_bytes,calls.empty()))
+            return reject("native machine pair frame prologue differs",range.object_symbol,range.offset);
+        uint64_t entry=frame.body,result_at=end,argument_end=end;
+        bool pending_argument=false,returned_pair=false;
         for(uint64_t at=range.offset;at<end;) {
             starts[at-range.offset]=1;
+            if(next_pair<pairs.size()) {
+                const auto& op=pairs[next_pair];
+                const bool before_call=next_call==calls.size()||op.instruction<calls[next_call].instruction;
+                auto next=at;
+                if(before_call&&frame.move(next,op)) {
+                    if(ri<relocs.size()&&relocs[ri]->offset<next)
+                        return reject("native machine relocation in two-INTEGER transfer",range.object_symbol,at);
+                    if(op.kind==PairKind::Entry) {
+                        if(at!=entry)return reject("native machine pair entry misplaced",range.object_symbol,at);
+                        entry=next;++out_.pair_entries;
+                    } else if(op.kind==PairKind::Argument) {
+                        if(next_call==calls.size()||(pending_argument&&argument_end!=at))
+                            return reject("native machine pair arguments misplaced",range.object_symbol,at);
+                        pending_argument=true;argument_end=next;++out_.pair_arguments;
+                    } else if(op.kind==PairKind::Result) {
+                        if(at!=result_at)return reject("native machine pair result misplaced",range.object_symbol,at);
+                        result_at=end;++out_.pair_results;
+                    } else if(op.kind==PairKind::Return) {
+                        if(!frame.epilogue(next))
+                            return reject("native machine pair return lacks exact epilogue",range.object_symbol,at);
+                        returned_pair=true;++out_.pair_returns;
+                    } else ++out_.pair_copies;
+                    // A pair has one admissible entry. Do not make its upper
+                    // word or the second half of MOVUPS a branch destination.
+                    ++next_pair;out_.instructions+=2;out_.code_bytes+=next-at;
+                    final=Transfer::None;at=next;continue;
+                }
+            }
             if(const auto next=tls_sequence(sec,range,at,end,relocs,ri)) {at=next;final=Transfer::None;continue;}
             Decoded decoded;
             if(!Decoder(sec.bytes,at,end,division_symbols_&&division_symbols_->count(range.lowir_symbol)).run(decoded))
@@ -410,6 +613,21 @@ class Validator {
                    decoded.displacement_width!=4||reloc.offset!=decoded.displacement||
                    !relocation_target(reloc)||decoded.relative!=0)
                     return reject("native machine relocation not a closed direct transfer field",range.object_symbol,reloc.offset);
+                if(bound) {
+                    // The object writer emits a PLT32 fixup naming the exact
+                    // function, even for a local call. Address-equivalent
+                    // aliases and section-relative substitutes are not proof.
+                    const auto owner=symbols_.find(reloc.symbol);
+                    if(next_call==calls.size()||owner==symbols_.end()||reloc.type!=R_X86_64_PLT32||
+                       calls[next_call].target!=owner->second->lowir_symbol||
+                       calls[next_call].object_symbol!=reloc.symbol||
+                       calls[next_call].tail!=(decoded.transfer==Transfer::Jump))
+                        return reject("native machine direct transfer differs from final MIR",range.object_symbol,at);
+                    if((next_pair<pairs.size()&&pairs[next_pair].instruction<=calls[next_call].instruction)||
+                       (pending_argument&&argument_end!=at))
+                        return reject("native machine missing two-INTEGER call transfer",range.object_symbol,at);
+                    pending_argument=false;result_at=decoded.next;++next_call;
+                }
                 ++ri;++out_.branch_checks;
                 if(ri<relocs.size()&&relocs[ri]->offset<decoded.next)
                     return reject("native machine multiple relocation sites in instruction",range.object_symbol,relocs[ri]->offset);
@@ -420,6 +638,8 @@ class Validator {
                 if(target<0 || uint64_t(target)>=sec.size)
                     return reject("native machine branch leaves executable section",range.object_symbol,at);
                 const auto to=uint64_t(target);
+                if(bound&&(decoded.transfer==Transfer::Call||to<range.offset||to>=end))
+                    return reject("native machine nonlocal transfer lacks MIR relocation",range.object_symbol,at);
                 if(decoded.transfer==Transfer::Call) {
                     if(!entries_.count(entry_key(range.section,to)))
                         return reject("native machine call target lacks owned function entry",range.object_symbol,at);
@@ -432,17 +652,29 @@ class Validator {
             final=decoded.transfer;++out_.instructions;out_.code_bytes+=decoded.next-at;
             at=decoded.next;
         }
+        if(next_pair!=pairs.size()||pending_argument||(returned_pair&&final!=Transfer::Return))
+            return reject("native machine missing two-INTEGER pair transfer",range.object_symbol,end);
+        if(next_call!=calls.size())
+            return reject("native machine missing final MIR direct transfer",range.object_symbol,end);
         for(auto target:local_targets)if(!starts[target-range.offset])
             return reject("native machine branch target not an instruction boundary",range.object_symbol,target);
         if(final!=Transfer::Return&&final!=Transfer::Jump)
             return reject("native machine function can fall through its owned range",range.object_symbol,end);
+        if(bound) {
+            out_.direct_transfer_checks+=next_call;
+            ++out_.transfer_plan_checks;
+        }
         ++out_.functions;return true;
     }
 public:
     Validator(const ObjectFile& obj,const std::vector<MachineFunctionRange>& ranges,const std::unordered_set<uint32_t>* div,const std::vector<NativeStrictTlsMachineAccess>* tls,const NativeAllocationMachineIdentity* allocation)
         :object_(obj),ranges_(ranges),division_symbols_(div),tls_(tls),allocation_(allocation){}
-    NativeStrictMachineResult run() {
+#include "native/object/native_strict_parser_forward_machine.inc"
+    NativeStrictMachineResult run(const NativeStrictParserMachinePlan* parser=nullptr) {
         if(!check_object()||!check_ranges())return std::move(out_);
+        if(parser&&(tls_||division_symbols_||allocation_||!parser_roles(object_,ranges_,*parser))) {
+            reject("invalid native parser machine roles or identities");return std::move(out_);
+        }
         if(tls_)for(const auto& e:*tls_) {
             if(!e.object_symbol||e.object_symbol>=object_.symbols.size()||object_.symbols[e.object_symbol].type!=SymbolType::Tls||
                (!e.reads&&!e.writes)||!tls_remaining_.emplace((uint64_t(e.function)<<32)|e.object_symbol,e).second) {
@@ -460,7 +692,14 @@ public:
                 if(ri<relocs.size()&&relocs[ri]->offset<range->offset) {
                     reject("native machine relocation in executable padding",range->object_symbol,relocs[ri]->offset);return std::move(out_);
                 }
-                if(!function(sec,*range,relocs,ri))return std::move(out_);
+                if(parser) {
+                    ParserReadback reader(object_,*parser,*range,relocs,symbols_,out_,ri);
+                    if(!reader.run()) {
+                        reject("native parser code differs from the checked role or transfers",
+                               range->object_symbol,reader.offset());
+                        return std::move(out_);
+                    }
+                } else if(!function(sec,*range,relocs,ri))return std::move(out_);
                 at=range->offset+range->size;
             }
             if(!pad(sec,at,sec.size))return std::move(out_);
@@ -477,6 +716,14 @@ public:
         return std::move(out_);
     }
 };
+}
+NativeStrictMachineResult ValidateNativeStrictParserForwardMachine(const object::ObjectFile& object,
+    const std::vector<MachineFunctionRange>& ranges,const NativeStrictParserForward& forward) {
+    return Validator(object,ranges,nullptr,nullptr,nullptr).forward(forward);
+}
+NativeStrictMachineResult ValidateNativeStrictParserMachine(const object::ObjectFile& object,
+    const std::vector<MachineFunctionRange>& ranges,const NativeStrictParserMachinePlan& plan) {
+    return Validator(object,ranges,nullptr,nullptr,nullptr).run(&plan);
 }
 NativeStrictMachineResult ValidateNativeStrictMachine(const object::ObjectFile& object,
                                                        const std::vector<MachineFunctionRange>& ranges,const std::unordered_set<uint32_t>* division_symbols,const std::vector<NativeStrictTlsMachineAccess>* tls,const NativeAllocationMachineIdentity* allocation) {

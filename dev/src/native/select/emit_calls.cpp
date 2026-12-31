@@ -1495,6 +1495,19 @@ void FunctionSelector::emit_return(const Instruction& inst)
 					// Read the payload width of the last eightbyte. Byte and
 					// halfword stores then forward without reading padding.
 					const unsigned remaining = bytes - part.offset;
+					// A six-byte INTEGER result has no source bytes at offsets
+					// 6 and 7. Pack only the initialized lanes, including at O0.
+					if (remaining == 6 && !part.offset && layout.result_parts == 1 &&
+						part.reg == RAX && src.kind == OperandKind::Mem && src.reg == kFrame &&
+						src.index == kNoReg && src.symbol == kNoId && !level_ && assembly_target_ == Target::Linux)
+					{
+						const auto hi = Operand::make_reg(R11);
+						emit2(Op::Load, TypeKind::U32, to, src);
+						emit2(Op::Load, TypeKind::U16, hi, src.displaced(4));
+						emit2(Op::Shl, TypeKind::I64, hi, Operand::make_imm(32));
+						emit2(Op::Or, TypeKind::I64, to, hi);
+						continue;
+					}
 					const TypeKind width = level_ < 1 || remaining > 4 ? TypeKind::I64
 						: remaining == 1                               ? TypeKind::U8
 						: remaining == 2                               ? TypeKind::U16

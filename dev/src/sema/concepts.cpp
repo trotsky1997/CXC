@@ -156,11 +156,18 @@ ConstraintStatus Analyzer::concept_constraint(const syntax::Name& name, const Ty
 bool Analyzer::predicate_satisfied(const ConstraintPredicate* definition, const TypeList& arguments, uint32_t location)
 {
 	SpecializationKey key = { definition, arguments.data(), static_cast<uint32_t>(arguments.size()) };
+    const auto observe=[&](const ConceptEvaluation* entry,bool hit) {
+        const auto* caller=body_&&!body_->pattern&&!body_->contract_predicate&&
+            !default_argument_demand_&&(!demanding_||demanding_==body_->function)?body_->function:nullptr;
+        if(native_constraints_.size()>=(1u<<19))native_constraint_overflow_=true;
+        else native_constraints_.push_back({caller,definition,entry,location,hit});
+    };
 	++graph_.constraint_predicate_requests;
 	if (ConceptEvaluation** known = concept_evaluations_.find(key))
 	{
 		if ((*known)->state == FactState::InProgress)
 			error(location, "recursive concept satisfaction");
+        if(native_use_observer_)observe(*known,true);
 		++graph_.constraint_predicate_hits;
 		return (*known)->satisfied;
 	}
@@ -169,6 +176,7 @@ bool Analyzer::predicate_satisfied(const ConstraintPredicate* definition, const 
 	evaluation->state = FactState::InProgress;
 	key.arguments = arena_.copy_array(arguments.data(), arguments.size());
 	concept_evaluations_.insert(key, evaluation);
+    if(native_use_observer_)observe(evaluation,false);
 	// The cache key's concept owns a fixed lexical definition. Bound
 	// argument frames are overlays, and only fact-bearing syntax is copied.
 	InstantiationContext context(*this, enter_instantiation(instantiation_depth_ + 1, location), false,

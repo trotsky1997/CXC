@@ -2,9 +2,9 @@
 // not a copy/lifetime rule or a guess from record size.
     struct TrivialCopyPattern {const Expr* expression;const ClassEntity* bool_primary;};
     std::unordered_map<const ClassEntity*,TrivialCopyPattern> trivial_copy_patterns_;
-    bool type_only_trivial_copy(const TemplateDecl& t) {
+    bool type_only_trivial_copy(const TemplateDecl& t,const Scope* shape_owner=nullptr) {
         const auto* list=t.parameters;const auto* d=t.declaration;
-        if(!list||TemplateConstraint(t)||!d||d->kind!=DeclKind::Class||list->parameters.size!=1)return false;
+        if(!list||TemplateConstraint(t)||!d||d->kind!=DeclKind::Class||(!shape_owner&&list->parameters.size!=1))return false;
         const auto* wp=list->parameters[0];
         if(!wp||wp->kind!=TemplateParameterKind::Type||!step(t.location))return false;
         const auto& declaration=static_cast<const ClassDecl&>(*d);
@@ -13,15 +13,10 @@
            w->attributes||w->pack||!w->members.empty()||!plain_name(w->name)||w->name->global||w->name->components.size!=1)return false;
         const auto& wb=w->bases[0];const auto* n=wb.name;
         if(wb.is_virtual||wb.virtual_first||wb.pack||!wb.dependent||(wb.has_access&&wb.access!=TokenKind::KW_PUBLIC)||
-           !n||n->global||n->dependent_qualifier||n->components.size!=1||n->last().kind!=NameComponentKind::Identifier||
-           n->last().template_keyword||!n->last().has_arguments||n->last().arguments.size!=1)return false;
-        const auto& arg=n->last().arguments[0];
-        const auto* e=arg.expression;
-        if(arg.type||arg.pack||!e||e->kind!=ExprKind::BuiltinTrait)return false;
-        const auto& trait=static_cast<const BuiltinTraitExpr&>(*e);
-        if(trait.trait!=GnuTrait::IsTriviallyCopyable||trait.types.size!=1||trait.operand||!step(e->location))return false;
-        const auto* tn=transform_name(trait.types[0]);
-        if(!plain_name(tn)||tn->global||tn->components.size!=1||tn->last().identifier!=wp->name)return false;
+           !n||n->global||n->dependent_qualifier||
+           (n->components.size!=1&&(!shape_owner||n->components.size!=2))||n->last().kind!=NameComponentKind::Identifier||
+           n->last().template_keyword||!n->last().has_arguments||n->last().arguments.empty()||
+           (n->last().arguments.size!=1&&(!shape_owner||n->last().arguments.size!=2)))return false;
         const auto* cls=selector_definition(w,t.location);const auto* f=cls?cls->templ:nullptr;const auto* h=f?f->head:nullptr;
         // The actual analyzer retains the deferred dependent base type,
         // but deliberately has no materialized BaseClass node on the pattern.
@@ -34,20 +29,38 @@
            cls->members||cls->member_count||cls->bases||cls->base_count||!cls->dependent_bases||
            cls->user_declared_constructor||cls->inherits_constructors||cls->members_initialized||
            cls->pack||cls->packed||cls->may_alias||cls->alignment_request||
-           h->count!=1||h->trailing_pack!=1||!h->parameters||
-           !selector_type_head(wp,h->parameters[0],f->definition_parameters,0,false,
-              h->defaults?h->defaults[0]:nullptr,h->default_values?h->default_values[0]:nullptr))return false;
+           !shape_pattern_head(t,h,f->definition_parameters,shape_owner,cls->owner))return false;
         const auto* ce=graph_.names.find(cls->owner,cls->name);
         if(!ce||!ce->tag||!IsClassTemplate(ce->tag)||ce->tag->entity!=cls||ce->tag->declared_in!=cls->owner)return false;
-        const auto* be=graph_.names.find(cls->owner,n->last().identifier);const auto* bb=be?be->type:nullptr;
+        if(n->components.size==2)return enum_wrapper(cls,wb);
+        if(shape_owner&&(n->last().arguments.size!=1||n->last().arguments[0].type))
+            return shape_delegate(cls,wb,n->last());
+        const auto& arg=n->last().arguments[0];
+        const auto* e=arg.expression;
+        if(arg.type||arg.pack||!e||e->kind!=ExprKind::BuiltinTrait)return false;
+        const auto& trait=static_cast<const BuiltinTraitExpr&>(*e);
+        if(trait.operand||!step(e->location))return false;
+        if(shape_owner) {
+            if(!shape_operand_identity(t,trait))return false;
+        }else {
+            if(trait.trait!=GnuTrait::IsTriviallyCopyable||trait.types.size!=1)return false;
+            const auto* tn=transform_name(trait.types[0]);
+            if(!plain_name(tn)||tn->global||tn->components.size!=1||tn->last().identifier!=wp->name)return false;
+        }
+        const auto* be=graph_.names.find(cls->owner,n->last().identifier);
+        const auto* bb=be?be->type:nullptr;
+        if(!bb||bb->declared_in!=cls->owner||!bb->entity)return false;
+        if(shape_owner&&bb->introduced_by_using) {
+            bb=shape_import(bb);
+            if(!bb)return false;
+        }else if(bb->entity->owner!=cls->owner)return false;
         const auto aliased=checked_boolean_aliases_.find(bb);
-        if(!bb||bb->declared_in!=cls->owner||!bb->entity||bb->entity->owner!=cls->owner||
-           aliased==checked_boolean_aliases_.end())return false;
+        if(aliased==checked_boolean_aliases_.end())return false;
         // Actual observed dependent type selected by ordinary semantic base
         // lookup before deferring its layout. No reconstruction/forcing.
-        const auto* observed=graph_.trivial_copy_observations.find_base(cls);
-        if(!observed||observed->expression!=e)return false;
-        const auto* ty=observed->type;
+        const auto* observed=shape_owner?nullptr:graph_.trivial_copy_observations.find_base(cls);
+        if(!shape_owner&&(!observed||observed->expression!=e))return false;
+        const auto* ty=shape_owner?graph_.logical_or_bases.find(&wb):observed->type;
         const auto* base=ty&&ty->kind==TypeKind::Class&&!ty->cv&&ty->entity&&ty->entity->kind==EntityKind::Class?
             static_cast<const ClassEntity*>(ty->entity):nullptr;
         const auto* bf=base?base->templ:nullptr;
@@ -71,7 +84,7 @@
            !same_type(bb->type,alias->type))return false;
         const auto* ap=ah->parameters[0];
         if(!ap||!ap->name||!ap->non_type||ap->pack||ap->template_template||ap->index||
-           !ap->owner||ap->owner->kind!=ScopeKind::TemplateParameters||ap->owner->parent!=cls->owner||
+           !ap->owner||ap->owner->kind!=ScopeKind::TemplateParameters||ap->owner->parent!=bb->declared_in||
            !same_type(ap->value_type,bt))return false;
         const auto* pe=graph_.names.find(ap->owner,ap->name);const auto* pb=pe?pe->value:nullptr;
         if(!pb||pb->kind!=BindingKind::TemplateValue||pb->entity!=ap||pb->declared_in!=ap->owner||
@@ -91,6 +104,12 @@
            !same_type(v,ph->canonical->type))return false;
         const bool actual_untyped=!ph->value_type&&!ph->canonical->value_type;
         if(!actual_untyped&&(!same_type(ph->value_type,bt)||!same_type(ph->canonical->value_type,bt)))return false;
+        if(shape_owner) {
+            if(!inert_shape_predicates_.emplace(cls,aliased->second).second||
+               !type_only_patterns_.insert(cls).second)return false;
+            ++out_.lookup_identity_checks;
+            return true;
+        }
         if(!trivial_copy_patterns_.emplace(cls,TrivialCopyPattern{e,aliased->second}).second||
            !type_only_patterns_.insert(cls).second)return false;
         ++out_.trivial_copy_pattern_checks;return true;

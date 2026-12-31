@@ -1453,6 +1453,15 @@ void FunctionLowering::aggregate_helper_call(const sema::ClassEntity* entity, ui
 		place(new_block(lowir::BlockKind::Unreachable));
 	builder_.call(lowir::Type::scalar(lowir::TypeKind::Void), callee, arguments_.data() + base,
 		static_cast<uint32_t>(arguments_.size() - base), lowir::kNoId, 0);
+    // The void call has no result temp. Its braced initializer is the
+    // exact source identity. No matching by helper spelling or order.
+    if(list&&lowering_.integer_candidate_entities_&&lowering_.integer_operation_identities_&&
+       lowering_.integer_candidate_entities_->count(list)) {
+        const auto& body=builder_.body();
+        if(!body.instructions.empty()&&body.instructions.size()<lowir::kNoId)
+            lowering_.integer_operation_identities_->push_back({list,&body,
+                static_cast<lowir::InstId>(body.instructions.size()-1)});
+    }
 	arguments_.resize(base);
 }
 

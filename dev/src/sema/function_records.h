@@ -417,6 +417,10 @@ struct FunctionEntity : Entity
 	// Defined in its class's member-specification, or constexpr: a
 	// definition a unit emits only when odr-used.
 	bool inline_member;
+	// Per-unit potentially evaluated odr_use observations before demand
+	// deduplication, including address uses and deferred default requests.
+	// Saturation is unknown. This never establishes runtime reachability.
+	uint8_t odr_use_observations = 0;
 	// The function set lookup last united it into (sema/lookup.cpp).
 	uint32_t lookup_mark;
 	// Semantics mode: the definition's body, the default arguments of the
