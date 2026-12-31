@@ -1,0 +1,39 @@
+# S40strict G0 · CXC 生产清单
+
+[逐项差异](s40strict-cxc-g0.json)绑定源路径、SHA-256、提交及变更理由。[动作顺序](s40strict-cxc-sources.json)和三个正式版本的提交可以在本地独立恢复历史清单。`entry/cxc_native` 始终编译 `dev/cppgm.cpp` 并重命名入口。其余动作与生产 Make 清单使用相同的映射。
+
+| 输入版本 | 生产动作 | 相邻新增 | 主源改动 | 删除 |
+|---|---:|---:|---:|---:|
+| S40 | 719 | — | — | — |
+| S40blood | 722 | 3 | 14 | 0 |
+| S40header | 723 | 1 | 46 | 0 |
+| S40strict 入口 | 723 | 0 | 0 | 0 |
+| S40strict 首次开发快照 `484cea0d` | 723 | 0 | 6 | 0 |
+
+S40blood 新增定义、借用和内部声明观察。S40header 新增文件搜索跟踪。开发快照改动语义检查、类模板基类观察、驱动、对象选择、ABI 及机器码核验。具体变更由提交历史和源字节共同确定。G0 的单位是直接生产编译动作。包含文件、SDK 与实际依赖需要在每个生成动作中另外校验。
+
+## 独立重建
+
+在具有三个发布提交历史且生产源已经提交的 CXC 仓库根目录运行以下命令。输出目录需为新目录。`--current` 会重新读取生产 Make 清单，并把本次版本与发布版本比较。
+
+```sh
+python3 -B sdk/native_strict_inventory.py --current --output ../s40strict-inventory
+python3 -B dev/tests/native_s40strict_inventory_unit.py
+```
+
+若保留了三份原始普通回执，可按发布顺序用 `--receipts` 传入。`--entry-attempt` 只用于复核首次 C0 全量拒绝的目录。复核分别读取两代普通回执的源、动作、生产者记录和原始 Git blob，检查原始输入清单与本仓库公开投影的摘要一致。每轮报告的 `acceptedGeneration` 都为假。后续自举统一从 `sdk/native_self_bootstrap.py --stage S40strict` 进入，所有代次各用新目录。
+
+## 初始拒绝与开发范围
+
+以 S40header 第 2 代已收敛编译器作为入口，在原来 723 个生产单元上实际执行 Strict。首轮 723 次语义拒绝，未进入链接。共显示 46,209 条诊断，其中 722 个单元达到 64 条显示上限。
+
+| 每个动作的首个拒绝位置 | 动作数 |
+|---|---:|
+| `cstddef:12` | 570 |
+| `utility_core.hpp:73` | 62 |
+| `target_model.h:70` | 40 |
+| `native_exception_base.hpp:6` | 12 |
+| `native_string_fwd.hpp:6` | 11 |
+| 其余 | 28 |
+
+开发中已用真实 SDK 分别编译 `cstddef`、`cstdint`、系统 ABI 的 `cerrno` 和原始 `support/wasi_heap.cpp`。其中空单元、枚举运算符声明和弱只读常量各有单独的 Strict 正反例及链接执行。一个头通过后，使用它的单元仍可能遇到其他拒绝。仅在 G3 和 G4 独立构建及验收全部通过后才能报告 Strict 双代自举。

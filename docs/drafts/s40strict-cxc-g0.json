@@ -1,0 +1,973 @@
+{
+ "schema": "cxc.native-strict-inventory.v1",
+ "stage": "S40strict",
+ "acceptedGeneration": false,
+ "inventories": [
+  {
+   "label": "S40",
+   "revision": "c895a21da80b17ca878fa70f14c61d741033da08",
+   "units": 719,
+   "inventorySha256": "eddf4f09783632896f3ffebd9337c7120fb40baeea91f20b80b8fe0ba779d6e0",
+   "bytes": 14554619
+  },
+  {
+   "label": "S40blood",
+   "revision": "7b0052b65bd61f020931121f8dbfd09adc78c64f",
+   "units": 722,
+   "inventorySha256": "59edb96280b1f541bcd268382487f56d4674bb4e9a190ef7cd95ab5bf1d825d8",
+   "bytes": 14677923,
+   "diff": [
+    {
+     "id": "entry/cxc",
+     "kind": "changed",
+     "before": "f23ff25d4edcc5fcb24a32619a4afbb1a8fe2a51ca4f7748c4c437e0bae93df4",
+     "after": "4d471b793bd9568fc5879650f95c9e434c6c84ce5db5fddb7b406d209283cb89",
+     "history": [
+      {
+       "commit": "9113fa9e2ad678bce4f2a2b132db229c8c00edd4",
+       "subject": "Observe typed, borrowed and lowered dependencies in the Native compiler"
+      }
+     ]
+    },
+    {
+     "id": "entry/cxc_native",
+     "kind": "changed",
+     "before": "0f64bd99e5eccb2d2d098117236f865ae160135d07e3219c3f95cda47e632b40",
+     "after": "6d4833c5abef76196a04b17288d602a82b0e4eac7a67108187b6460d804a2589",
+     "history": [
+      {
+       "commit": "9113fa9e2ad678bce4f2a2b132db229c8c00edd4",
+       "subject": "Observe typed, borrowed and lowered dependencies in the Native compiler"
+      }
+     ]
+    },
+    {
+     "id": "lex/post_tokenizer",
+     "kind": "changed",
+     "before": "9ad9603772d9699991e2c6195a1f85dfc26c6c97f3fddd2de88ed0cb488a1099",
+     "after": "bc26b6a246c4b4ff89e42d3b13364db48eccdce8a1b7feb4ed44fc66c7d2a758",
+     "history": [
+      {
+       "commit": "9113fa9e2ad678bce4f2a2b132db229c8c00edd4",
+       "subject": "Observe typed, borrowed and lowered dependencies in the Native compiler"
+      }
+     ]
+    },
+    {
+     "id": "syntax/parser",
+     "kind": "changed",
+     "before": "d2d162147c76462bf7df78070c23845cb09b27bc8d2b07f731065f676b3eff9c",
+     "after": "a3a6777b6bac37cff1feaec70b4e2aab46d490f8a526b7fd1d91ce41b9f41ae1",
+     "history": [
+      {
+       "commit": "766a116bfedd9ef6998a0c748b6c5a269e69d8c2",
+       "subject": "S40blood B0: repair module and coroutine semantics and extend the selected Native SDK"
+      }
+     ]
+    },
+    {
+     "id": "sema/native_typed_facts",
+     "kind": "changed",
+     "before": "62e6bdbeec61628c737c64123c9d596651cf1a52a2fbff9304c54c700005c7ca",
+     "after": "5e8e6d179afa0565fec35e0b3aca3a77ff1c24cc5b2acef66588eef6f008d39a",
+     "history": [
+      {
+       "commit": "9113fa9e2ad678bce4f2a2b132db229c8c00edd4",
+       "subject": "Observe typed, borrowed and lowered dependencies in the Native compiler"
+      },
+      {
+       "commit": "4df9e32b2c3429d3f300ef8f326db403e1a650e4",
+       "subject": "Observe internal declarations and preserve bounded primary-site information [skip ci]"
+      }
+     ]
+    },
+    {
+     "id": "sema/native_borrow_facts",
+     "kind": "added",
+     "before": null,
+     "after": "582f360cc9fb09320e9d93fe69c54e91d19a65098250e1710ff3910932dfb835",
+     "history": [
+      {
+       "commit": "4df9e32b2c3429d3f300ef8f326db403e1a650e4",
+       "subject": "Observe internal declarations and preserve bounded primary-site information [skip ci]"
+      }
+     ]
+    },
+    {
+     "id": "sema/native_definition_facts",
+     "kind": "added",
+     "before": null,
+     "after": "0e08d26313c55496da283afd4cdd5bff6041aba906adbe90dc71fe8e35655730",
+     "history": [
+      {
+       "commit": "4df9e32b2c3429d3f300ef8f326db403e1a650e4",
+       "subject": "Observe internal declarations and preserve bounded primary-site information [skip ci]"
+      }
+     ]
+    },
+    {
+     "id": "sema/native_observed_declarations",
+     "kind": "added",
+     "before": null,
+     "after": "4c64719acbd6dccfc4e8a12eda532a48daa2f20fd6768c05304a936f7074059b",
+     "history": [
+      {
+       "commit": "4df9e32b2c3429d3f300ef8f326db403e1a650e4",
+       "subject": "Observe internal declarations and preserve bounded primary-site information [skip ci]"
+      }
+     ]
+    },
+    {
+     "id": "sema/lookup",
+     "kind": "changed",
+     "before": "c611dee2e5f0ff75865d343cf340e6cedc242e6a036268f9678abcaa12741be7",
+     "after": "ca562f05205cda926a4aae0ba8362546dbeff3b01bf2358f19b724af87a2e024",
+     "history": [
+      {
+       "commit": "766a116bfedd9ef6998a0c748b6c5a269e69d8c2",
+       "subject": "S40blood B0: repair module and coroutine semantics and extend the selected Native SDK"
+      }
+     ]
+    },
+    {
+     "id": "sema/analyzer_coroutines",
+     "kind": "changed",
+     "before": "d432020d1165cb4382df790e68f57ae97deb17f953d98786cdbd95ebf411780a",
+     "after": "31a6858271598386f3a34e3c1dc2defce246ff6b299a06291db858e189dc3efa",
+     "history": [
+      {
+       "commit": "766a116bfedd9ef6998a0c748b6c5a269e69d8c2",
+       "subject": "S40blood B0: repair module and coroutine semantics and extend the selected Native SDK"
+      }
+     ]
+    },
+    {
+     "id": "sema/concepts",
+     "kind": "changed",
+     "before": "c1a3871a68d02a77341ee72e652e6b0eaa06549cebecea28e5109392239e1222",
+     "after": "a926cfbc20aa8ba1bf5b6ce678b5850218cb5109f536c87e6aa3a1d5b767c10f",
+     "history": [
+      {
+       "commit": "766a116bfedd9ef6998a0c748b6c5a269e69d8c2",
+       "subject": "S40blood B0: repair module and coroutine semantics and extend the selected Native SDK"
+      }
+     ]
+    },
+    {
+     "id": "sema/function_constraints",
+     "kind": "changed",
+     "before": "e55b242cb2b379b8fd57db0f982351d7d3284aaa6d28705a398ed475125f2479",
+     "after": "7d29ca62ee6facbece1eef059062ff7648fdc6b89ebb9e8ae52f36e7f52ce3b3",
+     "history": [
+      {
+       "commit": "766a116bfedd9ef6998a0c748b6c5a269e69d8c2",
+       "subject": "S40blood B0: repair module and coroutine semantics and extend the selected Native SDK"
+      }
+     ]
+    },
+    {
+     "id": "sema/constraint_normalization",
+     "kind": "changed",
+     "before": "129a3e24f34e3f65b00f8d682a64c4a7c28d71aebbdc1762d838685f94beb5c6",
+     "after": "0eaa5455ef5fb2e97de5dd0198de07a6afc2cb8442b9c4421329feb7f2163bfb",
+     "history": [
+      {
+       "commit": "766a116bfedd9ef6998a0c748b6c5a269e69d8c2",
+       "subject": "S40blood B0: repair module and coroutine semantics and extend the selected Native SDK"
+      }
+     ]
+    },
+    {
+     "id": "sema/template_names",
+     "kind": "changed",
+     "before": "ce93d00db2dfd24d806e3c27a90afa7a870fa046f14b55fbe6fdf14b7a8c0170",
+     "after": "d7054d70affa6ff47781996e297624f02fcd461c323ee20d5c3c5fc64bf42c57",
+     "history": [
+      {
+       "commit": "766a116bfedd9ef6998a0c748b6c5a269e69d8c2",
+       "subject": "S40blood B0: repair module and coroutine semantics and extend the selected Native SDK"
+      }
+     ]
+    },
+    {
+     "id": "lowir/text_writer",
+     "kind": "changed",
+     "before": "e155eb3a58ae10a873b8e1c176d81e3e145b5ff7b3b012a66f7196b1a2df4c48",
+     "after": "60e32a08afa9455a367c33f95f4f36e67848c54c4716ffeef83dcd2166d638b6",
+     "history": [
+      {
+       "commit": "9113fa9e2ad678bce4f2a2b132db229c8c00edd4",
+       "subject": "Observe typed, borrowed and lowered dependencies in the Native compiler"
+      },
+      {
+       "commit": "4df9e32b2c3429d3f300ef8f326db403e1a650e4",
+       "subject": "Observe internal declarations and preserve bounded primary-site information [skip ci]"
+      }
+     ]
+    },
+    {
+     "id": "driver/toolchain",
+     "kind": "changed",
+     "before": "dbcbd85a147c4b635600dcad90b7d3b722803304ffeaa1e2f4516964f0808bc3",
+     "after": "2aab033d8754b5197ebfaee74dc573b930d2c23e54c3422cbf837b9d174a812e",
+     "history": [
+      {
+       "commit": "9113fa9e2ad678bce4f2a2b132db229c8c00edd4",
+       "subject": "Observe typed, borrowed and lowered dependencies in the Native compiler"
+      }
+     ]
+    },
+    {
+     "id": "driver/native_sdk_archive_validation",
+     "kind": "changed",
+     "before": "0e1af2c1aa7af43b07bbb9fa2ab0c48f9e1e56c4f5fa0a36c7afe2393cc7882f",
+     "after": "a01b0526c6128e586ccf48ff867a23f916d87fee8c2a79de88a254ad8a9c1aee",
+     "history": [
+      {
+       "commit": "766a116bfedd9ef6998a0c748b6c5a269e69d8c2",
+       "subject": "S40blood B0: repair module and coroutine semantics and extend the selected Native SDK"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "S40header",
+   "revision": "59cdd50d7f6994fee4d0f7a43755458490051732",
+   "units": 723,
+   "inventorySha256": "4a19866ef356a983426049f5817a1aba9479632a9804b2979c60b1e881f66479",
+   "bytes": 14731252,
+   "diff": [
+    {
+     "id": "entry/cxc",
+     "kind": "changed",
+     "before": "4d471b793bd9568fc5879650f95c9e434c6c84ce5db5fddb7b406d209283cb89",
+     "after": "4f590dc2ab1bf27c80dbd3519ad359beb96d6304bef8f4283f815c6b8556a938",
+     "history": [
+      {
+       "commit": "14413d2448be3ecd0f02f1d25db6f35661c7f926",
+       "subject": "S40header: trace physical include searches and emit independent Native analysis observations"
+      },
+      {
+       "commit": "235acef14d5a06dabcb3ab57312399c4f867aef8",
+       "subject": "Profile Native frontend phases and remove redundant filesystem work on exact include paths"
+      },
+      {
+       "commit": "f5718f8cdefff788029866dd4e667c730789e8a8",
+       "subject": "Share checked header prefixes, bind completed analyses and revalidate ordinary private edits"
+      }
+     ]
+    },
+    {
+     "id": "entry/cxc_native",
+     "kind": "changed",
+     "before": "6d4833c5abef76196a04b17288d602a82b0e4eac7a67108187b6460d804a2589",
+     "after": "70c63fac7467d242f770e2d91942946b777e33e21795b0acadcae666c85bcf2d",
+     "history": [
+      {
+       "commit": "14413d2448be3ecd0f02f1d25db6f35661c7f926",
+       "subject": "S40header: trace physical include searches and emit independent Native analysis observations"
+      },
+      {
+       "commit": "235acef14d5a06dabcb3ab57312399c4f867aef8",
+       "subject": "Profile Native frontend phases and remove redundant filesystem work on exact include paths"
+      },
+      {
+       "commit": "f5718f8cdefff788029866dd4e667c730789e8a8",
+       "subject": "Share checked header prefixes, bind completed analyses and revalidate ordinary private edits"
+      }
+     ]
+    },
+    {
+     "id": "preprocess/source/tu_dependency_facts",
+     "kind": "changed",
+     "before": "6726f0e297b28c88b015e7b109301ba23d9950e28d089df8040066e02db8e65a",
+     "after": "4bb9928689d3805a579133db16ac51b9ecdab25fc0493cead7006c228a538205",
+     "history": [
+      {
+       "commit": "14413d2448be3ecd0f02f1d25db6f35661c7f926",
+       "subject": "S40header: trace physical include searches and emit independent Native analysis observations"
+      },
+      {
+       "commit": "235acef14d5a06dabcb3ab57312399c4f867aef8",
+       "subject": "Profile Native frontend phases and remove redundant filesystem work on exact include paths"
+      },
+      {
+       "commit": "f5718f8cdefff788029866dd4e667c730789e8a8",
+       "subject": "Share checked header prefixes, bind completed analyses and revalidate ordinary private edits"
+      }
+     ]
+    },
+    {
+     "id": "preprocess/source/include_trace",
+     "kind": "added",
+     "before": null,
+     "after": "7b5218f2d99abe02f33788666abb66804618ce6a14b26fa23cf6150850d0308f",
+     "history": [
+      {
+       "commit": "14413d2448be3ecd0f02f1d25db6f35661c7f926",
+       "subject": "S40header: trace physical include searches and emit independent Native analysis observations"
+      }
+     ]
+    },
+    {
+     "id": "preprocess/source/source_files",
+     "kind": "changed",
+     "before": "94cd431d5ef72b1a7435a453ce7b577bad8c3341a146299adb7cd142ba2c68e7",
+     "after": "b97379a06943299cecc6e81f1014b01fa1db7705a764fac66f677e1435160039",
+     "history": [
+      {
+       "commit": "235acef14d5a06dabcb3ab57312399c4f867aef8",
+       "subject": "Profile Native frontend phases and remove redundant filesystem work on exact include paths"
+      },
+      {
+       "commit": "f5718f8cdefff788029866dd4e667c730789e8a8",
+       "subject": "Share checked header prefixes, bind completed analyses and revalidate ordinary private edits"
+      }
+     ]
+    },
+    {
+     "id": "preprocess/source/source_stack",
+     "kind": "changed",
+     "before": "fd39b4f94973ecfb2c2efca9ed6dc408a0b5c61b637a1c46d0b52ea551a1d4b6",
+     "after": "781e0c48ad7053a321ad02c47a4e2fb254e43d225aec2228472731406fc3fbdd",
+     "history": [
+      {
+       "commit": "14413d2448be3ecd0f02f1d25db6f35661c7f926",
+       "subject": "S40header: trace physical include searches and emit independent Native analysis observations"
+      },
+      {
+       "commit": "f5718f8cdefff788029866dd4e667c730789e8a8",
+       "subject": "Share checked header prefixes, bind completed analyses and revalidate ordinary private edits"
+      }
+     ]
+    },
+    {
+     "id": "preprocess/macro/macro_expander",
+     "kind": "changed",
+     "before": "9d5718ed73dffd2d1906ad0c75112e9d3d18e97023b8d05c63a55809c4f0e279",
+     "after": "fdbd94927ae45bb8e60b843060d560e88114a3943df52616a1ac90185f426077",
+     "history": [
+      {
+       "commit": "14413d2448be3ecd0f02f1d25db6f35661c7f926",
+       "subject": "S40header: trace physical include searches and emit independent Native analysis observations"
+      }
+     ]
+    },
+    {
+     "id": "preprocess/preprocessor",
+     "kind": "changed",
+     "before": "dace67f33ce438619bff7963485865a5af9cc636366659ca8c9afe83ffc9ccba",
+     "after": "c3c4f2328da4affe5cb4de5a62ef5af5dee5247075a8ba82073fe063aaebf8ba",
+     "history": [
+      {
+       "commit": "14413d2448be3ecd0f02f1d25db6f35661c7f926",
+       "subject": "S40header: trace physical include searches and emit independent Native analysis observations"
+      },
+      {
+       "commit": "f5718f8cdefff788029866dd4e667c730789e8a8",
+       "subject": "Share checked header prefixes, bind completed analyses and revalidate ordinary private edits"
+      }
+     ]
+    },
+    {
+     "id": "preprocess/preprocessor_directives",
+     "kind": "changed",
+     "before": "3080b42a0b2afdfa414fb39376b5006c40a319694afa767eea1e890cc3f3492c",
+     "after": "949297eb66cfce473e3be0e002c6f1de05d7926520d5f170d62824d3c1cf2acf",
+     "history": [
+      {
+       "commit": "14413d2448be3ecd0f02f1d25db6f35661c7f926",
+       "subject": "S40header: trace physical include searches and emit independent Native analysis observations"
+      },
+      {
+       "commit": "235acef14d5a06dabcb3ab57312399c4f867aef8",
+       "subject": "Profile Native frontend phases and remove redundant filesystem work on exact include paths"
+      }
+     ]
+    },
+    {
+     "id": "preprocess/resource_embedding",
+     "kind": "changed",
+     "before": "6717662bd035cbf0d19bedc01bb2b8c262d74860fa69a06d4e64e87468e7b046",
+     "after": "2edfaa14360602c2a590020d8eab7bba36176f3558ff48bee21858fdf8be77d1",
+     "history": [
+      {
+       "commit": "14413d2448be3ecd0f02f1d25db6f35661c7f926",
+       "subject": "S40header: trace physical include searches and emit independent Native analysis observations"
+      }
+     ]
+    },
+    {
+     "id": "syntax/parser",
+     "kind": "changed",
+     "before": "a3a6777b6bac37cff1feaec70b4e2aab46d490f8a526b7fd1d91ce41b9f41ae1",
+     "after": "a0a16e54672391bf81547da2943140e83667fd040c3dcda2de83f147bee21201",
+     "history": [
+      {
+       "commit": "f5718f8cdefff788029866dd4e667c730789e8a8",
+       "subject": "Share checked header prefixes, bind completed analyses and revalidate ordinary private edits"
+      }
+     ]
+    },
+    {
+     "id": "syntax/syntax_unit",
+     "kind": "changed",
+     "before": "f98cfae3312255fbba68712857cb4c34d522294984971b8d654d2aee6126fb22",
+     "after": "a34d3f7f88a56f80200354fa2db423c14bca431999af3e9d6b3f0323d88e647c",
+     "history": [
+      {
+       "commit": "235acef14d5a06dabcb3ab57312399c4f867aef8",
+       "subject": "Profile Native frontend phases and remove redundant filesystem work on exact include paths"
+      }
+     ]
+    },
+    {
+     "id": "sema/lookup",
+     "kind": "changed",
+     "before": "ca562f05205cda926a4aae0ba8362546dbeff3b01bf2358f19b724af87a2e024",
+     "after": "ae2d5a2f516ed85b0a9384b1c2354f56c0363913b11d7044edb95cb4b33065e4",
+     "history": [
+      {
+       "commit": "f5718f8cdefff788029866dd4e667c730789e8a8",
+       "subject": "Share checked header prefixes, bind completed analyses and revalidate ordinary private edits"
+      }
+     ]
+    },
+    {
+     "id": "sema/analyzer",
+     "kind": "changed",
+     "before": "0be4f4fd59b60e6c686071eb1e6921ecd1518ca28c0a03446a4927ad4107d543",
+     "after": "9a238c371fd97a08d38198e7ab12d2f82456d433a80bcee14c373439878d06cb",
+     "history": [
+      {
+       "commit": "f5718f8cdefff788029866dd4e667c730789e8a8",
+       "subject": "Share checked header prefixes, bind completed analyses and revalidate ordinary private edits"
+      }
+     ]
+    },
+    {
+     "id": "sema/function_templates",
+     "kind": "changed",
+     "before": "bd9b83fe2a7e405b1526b60efbc8d02b104365dba1e1e1b025a265e9e8829e00",
+     "after": "2d36f22d507e21420f3a6f196453310a5b883c28b35520e6c526d41f7d367515",
+     "history": [
+      {
+       "commit": "235acef14d5a06dabcb3ab57312399c4f867aef8",
+       "subject": "Profile Native frontend phases and remove redundant filesystem work on exact include paths"
+      }
+     ]
+    },
+    {
+     "id": "sema/class_templates",
+     "kind": "changed",
+     "before": "478678d37a84049f7a44e183f477591416c7d9684ea5d1048269f11fd7a6b212",
+     "after": "4f2117b5bda0da40d03a53198f2f36ca687f240ebd21da9fc2dd9696dbddc28f",
+     "history": [
+      {
+       "commit": "235acef14d5a06dabcb3ab57312399c4f867aef8",
+       "subject": "Profile Native frontend phases and remove redundant filesystem work on exact include paths"
+      }
+     ]
+    },
+    {
+     "id": "lower/constant_lowering",
+     "kind": "changed",
+     "before": "94c457964c1851a9a5a4d474b1dee258709e103c343f763f3131ef190a360d38",
+     "after": "157abd34c3e55167ddda945104f8674b284a2ae3d2e0fc441b44e936de81a6d2",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "lower/automatic_initialization",
+     "kind": "changed",
+     "before": "3f88399fa865953a5d0ecddc0abee8d937be1224b26bae5f70796e2ab568e053",
+     "after": "0e907ba965ae802422e7550e04acfca0a67221ca44d5aacbb016a77f6125f911",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "lower/object_lowering",
+     "kind": "changed",
+     "before": "df9ab0aa2ad81dc8e4fd038427c3d4d759aa0455ee3fe5fc2491ba8fd5400bed",
+     "after": "8f4e00f54424a0f73f863eaba132e9615d655d4a372cc04395e39ddd1961e3d6",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "lower/c_initializer_data",
+     "kind": "changed",
+     "before": "fa922cb7139979a85defd4b7ba186e6c4f9c56b5f65be367cdf96151f9a8faa6",
+     "after": "47afa01281658c5899a8f4fe0354c7d46f032dc29719409d40267a2721e270c4",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "lower/copy_lowering",
+     "kind": "changed",
+     "before": "2fd363dc9b80eecd8f1949bb758fe8b85a9c7fa944e66ac05bc0bd72b466f9eb",
+     "after": "e6b05e4295e836afad858948154785d02d28101fe5783b0888167b824e9a85d7",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "lower/wide_vector_lowering",
+     "kind": "changed",
+     "before": "9821e4385e51dda73cf55ad042210416c8c9972fd72f37fe14d4074effc4700e",
+     "after": "fd075157c11834a015b3750e903786a96b2db4df456d78b457adb13cddc4a327",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "native/select/analysis",
+     "kind": "changed",
+     "before": "774243804ea0bcec3ec31bea8ada47c36e366f7d282076ded668ae7cc66de45c",
+     "after": "5921810031dca9c4e78297cb763262baa16f4604964d3972eb9d73b6b6c05fcd",
+     "history": [
+      {
+       "commit": "649304a983b6d7c3d1583b59bc0c3e052711d27a",
+       "subject": "Reuse ordered LowIR IDs and compact eligible x86-64 jumps in place"
+      }
+     ]
+    },
+    {
+     "id": "native/select/allocation",
+     "kind": "changed",
+     "before": "be7476d068a927ae8be2be22e3ed04536734d22b3ba5645d1f9a774d89ce6cf1",
+     "after": "27cd01c8487c52e64f0563c75474b36bbb0c1ee23cbc1887247cfd65bdec3361",
+     "history": [
+      {
+       "commit": "649304a983b6d7c3d1583b59bc0c3e052711d27a",
+       "subject": "Reuse ordered LowIR IDs and compact eligible x86-64 jumps in place"
+      }
+     ]
+    },
+    {
+     "id": "native/select/emit_control",
+     "kind": "changed",
+     "before": "9923f2143f111560d78df33502a5c24690ce9e98391758e187ce0b52f7986459",
+     "after": "ca0c53dccfbada8eeb9608125c835e0e00c4a35abf1ab68190fb9e6d721559dc",
+     "history": [
+      {
+       "commit": "649304a983b6d7c3d1583b59bc0c3e052711d27a",
+       "subject": "Reuse ordered LowIR IDs and compact eligible x86-64 jumps in place"
+      }
+     ]
+    },
+    {
+     "id": "native/x86/assembler",
+     "kind": "changed",
+     "before": "db5aaccae08d6d11dfb3785b2a35a3b0edbdea1f270083dcb7d0a5b1ca5c864e",
+     "after": "5baa67c9beb46bb6ec7f71ecc1256d7a9d231b1f8d8e72a949d57ffa79bbf1b6",
+     "history": [
+      {
+       "commit": "649304a983b6d7c3d1583b59bc0c3e052711d27a",
+       "subject": "Reuse ordered LowIR IDs and compact eligible x86-64 jumps in place"
+      }
+     ]
+    },
+    {
+     "id": "native/x86/emitter",
+     "kind": "changed",
+     "before": "7f7addb4eb8b3bc86f9478440df66dc5c2db171faf3667f2243815e8fa3f2b33",
+     "after": "b07506ae36184b83418340cee7745824792134503236dd8eba39c74ff5f116ea",
+     "history": [
+      {
+       "commit": "649304a983b6d7c3d1583b59bc0c3e052711d27a",
+       "subject": "Reuse ordered LowIR IDs and compact eligible x86-64 jumps in place"
+      }
+     ]
+    },
+    {
+     "id": "native/object/host_unwind",
+     "kind": "changed",
+     "before": "70b752213b168d614e0e116b3922d8f3938c07b54791c3ffdd1ba7270ecbffad",
+     "after": "ef5f0ea745717b02259133518a41afd7d9c95ba57e2902027c360bf8bf76c80b",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "native/link/runtime_support",
+     "kind": "changed",
+     "before": "525e0459dab51d69d2538dcd1e25e9eb433c28ee0e5b67cc4b7d7d73771512be",
+     "after": "1167bdea2fc5b6441b06e3f674be81b7fd0acdcd5aa6d2b5626f3cdaa0ecf50d",
+     "history": [
+      {
+       "commit": "2083c698f58c25501042a859933ab8f1b5e16f70",
+       "subject": "Expose per-thread active exception counts in the Native SDK and linker"
+      },
+      {
+       "commit": "8fb44ef615a7c22289a69f147c575505509300f9",
+       "subject": "Link the uncaught exception query only on demand to preserve bootstrap identity"
+      }
+     ]
+    },
+    {
+     "id": "native/link/runtime_library",
+     "kind": "changed",
+     "before": "8523dc56ba3cfd655d58978e6ef646124384648ca5732e18c454ed5208f086d3",
+     "after": "238b3fc01bc06f2ffd6466c86b55282a9de035ee5f080f8adc421582c3cee03d",
+     "history": [
+      {
+       "commit": "8fb44ef615a7c22289a69f147c575505509300f9",
+       "subject": "Link the uncaught exception query only on demand to preserve bootstrap identity"
+      }
+     ]
+    },
+    {
+     "id": "driver/toolchain",
+     "kind": "changed",
+     "before": "2aab033d8754b5197ebfaee74dc573b930d2c23e54c3422cbf837b9d174a812e",
+     "after": "0ce6196069be88b94618099549a9fa944ede510d408c919d30463f62c7b9c414",
+     "history": [
+      {
+       "commit": "14413d2448be3ecd0f02f1d25db6f35661c7f926",
+       "subject": "S40header: trace physical include searches and emit independent Native analysis observations"
+      },
+      {
+       "commit": "235acef14d5a06dabcb3ab57312399c4f867aef8",
+       "subject": "Profile Native frontend phases and remove redundant filesystem work on exact include paths"
+      },
+      {
+       "commit": "f5718f8cdefff788029866dd4e667c730789e8a8",
+       "subject": "Share checked header prefixes, bind completed analyses and revalidate ordinary private edits"
+      }
+     ]
+    },
+    {
+     "id": "wasm/encoder",
+     "kind": "changed",
+     "before": "d242610ab6906ad2dd252974fd832e57416b4816906c4aaf4307b894db5036da",
+     "after": "a3a2096c54be210eed9b7d57b41de3b44de39993245c5501be07464c1c137c2a",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "wasm/validation",
+     "kind": "changed",
+     "before": "82d41039254360c4cf572db9252008a47710c2cbd1172f2c7f2c2e78b27e81e0",
+     "after": "0664b9be49983509b175c3745e6d09cd7bb623df936e0be49e001f5c7025fc4e",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "wasm/exception_runtime",
+     "kind": "changed",
+     "before": "b01288f0432d7e1e9bb6dad1d2bf40c6ca3e9f4050f80c27c90a7e27c929d827",
+     "after": "e801dd0f6b009f2f3d3c0d8655de38154ddd4d5be4d1d31c9c20c8692b2b362f",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "wasm/nonlocal_jumps",
+     "kind": "changed",
+     "before": "f84a35d4de00b9f2fa54cb0741753515921a847dd76a557467192d5cde517678",
+     "after": "7646e20658bfdf2d20431b1fa642d19dc7e0693c17209fed6a89e87a15ad9a79",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "wasm/object_lowering",
+     "kind": "changed",
+     "before": "e983c0fa6d0785041eb0bee203b7b0eb02541b170175e3534cafe7a7f4027564",
+     "after": "dc33fa278a21758f8675d8450513608171f1f6e322b48a8f106bd02d667e70ae",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "wasm/object_aliases",
+     "kind": "changed",
+     "before": "00268d47aa92f0a03031b8ee8134057c752967fd98228510acbac202e441f910",
+     "after": "2a89c74095caf29d6e8a83eb94f57b8155e905ee40f49c695fe8d0c6089e400a",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "wasm/runtime_inputs",
+     "kind": "changed",
+     "before": "1c90d7dfd768667433f3deabdaff48845a9012110854cf1b2647571bc9d8f328",
+     "after": "b43a9cc6fdcb6aa32872f29cfd1228b3b6740ac46cccf99f2f083a2079e6aa84",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "wasm/object_reader",
+     "kind": "changed",
+     "before": "195e16eb962b00c83fb08a98a3929a78b07dee7cbe3cd36e8a31a2250ecafdc2",
+     "after": "f659a73ac32d10b5b004d33bba7a38b7d3e76ba5066e0bebfa1ee8d3763b8879",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "wasm/object_expression_validation",
+     "kind": "changed",
+     "before": "107ae640fe4339b22377485d2e5ebb533b47947148d0c5864a7bf9ee7ef616ad",
+     "after": "33ad6bab00ed1f126512d949844a287f0e327eb4c1c2e68cd08cbae7d5b69e56",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "wasm/object_code",
+     "kind": "changed",
+     "before": "80fb570a5fb8d52d1fcd4effe3851a15612cfdd805b87f113063843cb191dc60",
+     "after": "fcc0b1af027bd820488e4cc18c625ab7d4c0dfb4cb1fe5d47cfac4da6472d001",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "wasm/linker",
+     "kind": "changed",
+     "before": "aa2afcf2ac377b05e3b267bc8e4cca3e33fa7d474a1e2827d2f8bb9a2d512d48",
+     "after": "c2dfa6bcae0ffac53104bbd917e60765a5545eb8fdda2d417533745e9030b79c",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "wasm/link_relocations",
+     "kind": "changed",
+     "before": "5af91db981a8fb8f2f58c287060ac0a3d2cd559503300dd2c12f305897088586",
+     "after": "554e533f832e305733ffc1c13fe376885d959ad9d5204a81e65111f6e72a8cb9",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "wasm/link_globals",
+     "kind": "changed",
+     "before": "7333b701c2d3cb799c0eb8f6020dfa34c2d88849b2a909a4e512d3c3ef567187",
+     "after": "533cfe518dad6045c2b6df45340c1aa7294303412765959acaca3969cd9b7eb3",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "wasm/link_data_exports",
+     "kind": "changed",
+     "before": "9fc062afde0e4bd3a58daaace51ab392154ab413f05b9550d84bad8b39a1f498",
+     "after": "1f6ce6d1bd031c5894aad387f23266f27457679541d26307d26bf472e48af871",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "wasm/link_output",
+     "kind": "changed",
+     "before": "b0cd48c19bc6a44d0d6136c6da95284246cb66b0e11e60608bc8a12fada827ef",
+     "after": "3b84aa12b7bf33e55429050d4d7347de0b75cdc15a8cb46ca5985dcec1b7d6d8",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    },
+    {
+     "id": "wasm/assembly_object",
+     "kind": "changed",
+     "before": "4158d212c513a3887626f71389b15e6c9bc5e384105086daa19d170750bdd5ab",
+     "after": "273ee4201f9f288dc833a333467ba394867db1989917d02c323b61c9df7c1e2d",
+     "history": [
+      {
+       "commit": "93acaf78e53f5f3bf3d33aeed72ff33c7ab298b1",
+       "subject": "Reduce transitive dependencies in lowering, native and WebAssembly interfaces"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "S40strict",
+   "revision": "484cea0d6bb4183f2f7e40a36ba9f79711417a3b",
+   "units": 723,
+   "inventorySha256": "2eda6194f367dfd3b5d40e8d123d4aa399871e77f857cae25101a8bc109bb056",
+   "bytes": 14758407,
+   "diff": [
+    {
+     "id": "sema/native_strict_scope",
+     "kind": "changed",
+     "before": "376091d35a5faad3f008a348afbca36cd20223ac7a772c7c1bf2e4eb8423ffe6",
+     "after": "274b9e3c03811e59e8c7073ce9066de546a015d3e8d1b20292b69cd6d7a6c113",
+     "history": [
+      {
+       "commit": "5d953d2ec01b96479fe7cccf519d1dab859be1cb",
+       "subject": "Prove empty Native Strict C++29 objects from preprocessing through ELF"
+      },
+      {
+       "commit": "85dff9db0e5f89d17c76ec1d80dfef04313f346e",
+       "subject": "Verify constrained integral projections and scoped byte bitwise declarations in Native Strict"
+      },
+      {
+       "commit": "32819669c7a53ef9aed851a2da97a5490ef362d0",
+       "subject": "Check dependent type predicates, delegating bases and Boolean forwarding without runtime demand"
+      },
+      {
+       "commit": "2ca3e352ef1fcffd8abeb081e5eceac9dfbad304",
+       "subject": "Prove scoped type transformations, ABI assertions and inline integer definitions through ELF"
+      }
+     ]
+    },
+    {
+     "id": "sema/analyzer_classes",
+     "kind": "changed",
+     "before": "a83db79608ac7eb91e335b1f973ac91b48ce854d6fa58a34566e898b5008cbab",
+     "after": "bca2657d36455c49c3bb72322dcefef1be097fea47fd5e3936c06667ce556a80",
+     "history": [
+      {
+       "commit": "32819669c7a53ef9aed851a2da97a5490ef362d0",
+       "subject": "Check dependent type predicates, delegating bases and Boolean forwarding without runtime demand"
+      },
+      {
+       "commit": "2ca3e352ef1fcffd8abeb081e5eceac9dfbad304",
+       "subject": "Prove scoped type transformations, ABI assertions and inline integer definitions through ELF"
+      }
+     ]
+    },
+    {
+     "id": "native/object/object_compiler",
+     "kind": "changed",
+     "before": "9ecc9679622702149974361d005ae1b06001c4a435fbb1cee946ab7a33abc6f8",
+     "after": "366817cea308606cde84b314c2fc71422b2793023863b028c6f380365c98e75d",
+     "history": [
+      {
+       "commit": "fbe8838c3e3f633740ef56e5e4aa5e35bce8c1d6",
+       "subject": "Bind Strict final MIR direct calls to exact retained machine targets and order"
+      }
+     ]
+    },
+    {
+     "id": "native/object/native_strict_machine",
+     "kind": "changed",
+     "before": "77601b97d0281bb5d0ab71b1588452fd5bd7cd007f12c78801e944ea7d5589dc",
+     "after": "228d893c7b49c7790675b9d2fb3d8c57e4476c43600f61e2927fa03f3d38fad7",
+     "history": [
+      {
+       "commit": "fbe8838c3e3f633740ef56e5e4aa5e35bce8c1d6",
+       "subject": "Bind Strict final MIR direct calls to exact retained machine targets and order"
+      },
+      {
+       "commit": "484cea0d6bb4183f2f7e40a36ba9f79711417a3b",
+       "subject": "Validate two-INTEGER SysV object arguments and returns against selected MIR and fixed frame machine transfers"
+      }
+     ]
+    },
+    {
+     "id": "native/object/native_strict_abi",
+     "kind": "changed",
+     "before": "23add06e390de53c7b59d58c04daefca4570f105ec5629bcbb4b812afa3dd12f",
+     "after": "a5ec459689a5a0e4a8245c3d1bdbfd670ddfce8e086d17cfae0633c937e012ed",
+     "history": [
+      {
+       "commit": "fbe8838c3e3f633740ef56e5e4aa5e35bce8c1d6",
+       "subject": "Bind Strict final MIR direct calls to exact retained machine targets and order"
+      },
+      {
+       "commit": "484cea0d6bb4183f2f7e40a36ba9f79711417a3b",
+       "subject": "Validate two-INTEGER SysV object arguments and returns against selected MIR and fixed frame machine transfers"
+      }
+     ]
+    },
+    {
+     "id": "driver/toolchain",
+     "kind": "changed",
+     "before": "0ce6196069be88b94618099549a9fa944ede510d408c919d30463f62c7b9c414",
+     "after": "6623972c818cc116d47870548042b6b6d59035461c9a64341539c89913eae65e",
+     "history": [
+      {
+       "commit": "5d953d2ec01b96479fe7cccf519d1dab859be1cb",
+       "subject": "Prove empty Native Strict C++29 objects from preprocessing through ELF"
+      },
+      {
+       "commit": "85dff9db0e5f89d17c76ec1d80dfef04313f346e",
+       "subject": "Verify constrained integral projections and scoped byte bitwise declarations in Native Strict"
+      },
+      {
+       "commit": "2ca3e352ef1fcffd8abeb081e5eceac9dfbad304",
+       "subject": "Prove scoped type transformations, ABI assertions and inline integer definitions through ELF"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
