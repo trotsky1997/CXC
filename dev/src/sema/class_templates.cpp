@@ -1560,7 +1560,10 @@ ClassEntity* Analyzer::class_specialization(
 		++graph_.class_template_hits;
 		auto* result = static_cast<ClassEntity*>(*found);
 		auto* prior = result->templ;
-		if (prior && prior->dependent && prior->dependent_repeats < UINT8_MAX)
+		// Retain the same bounded field for the two disjoint domains.
+		// An opaque alias of a concrete specialization can also be formed
+		// elsewhere. Strict may only consume an exactly reconciled key.
+		if (prior && prior->dependent_repeats < UINT8_MAX)
 			++prior->dependent_repeats;
 		return result;
 	}

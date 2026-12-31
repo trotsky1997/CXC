@@ -238,6 +238,10 @@ void Analyzer::odr_use(FunctionEntity* function, bool call, const syntax::Expr* 
 			require_function_definition(function);
 		return;
 	}
+	// Keep multiplicity even if another expression in this epoch already
+	// called this function. A second use may even be an address escape.
+	if (function->odr_use_observations != UINT8_MAX)
+		++function->odr_use_observations;
 	if (default_argument_demand_ != nullptr && defer_default_function(function, call))
 		return;
 	if (function->temporary_reference_initializer)

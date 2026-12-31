@@ -2660,6 +2660,7 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             }
             sema::NativeAllocationSourceIdentity provisional_source;
             std::vector<const sema::FunctionEntity*> checked_functions,checked_static_members;
+            std::vector<const sema::FunctionEntity*> dormant_searches;
             std::vector<const sema::FunctionEntity*> dormant_selectors;
             std::vector<sema::NativeStrictCallEdge> static_member_calls,pair_calls;
             std::vector<const sema::FunctionEntity*> checked_pair_functions;
@@ -3227,6 +3228,9 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
                 for(const auto& c:integral_plan.operations)selected_integer_candidates.insert(c.expression);
                 pair_calls=std::move(result.pair_calls);
                 checked_static_members=std::move(result.checked_static_members);
+                dormant_searches=std::move(result.dormant_searches);
+                strict->dormant_search_functions+=dormant_searches.size();
+                strict->dormant_search_edges+=result.dormant_search_edges;
                 static_member_calls=std::move(result.static_member_calls);
                 strict->enum_bitwise_declaration_checks+=result.enum_bitwise_declaration_checks;
                 strict->byte_bridge_declaration_checks+=result.byte_bridge_declaration_checks;
@@ -3372,6 +3376,23 @@ bool lower_source(const Input& input, const Invocation& invocation, lower::Progr
             lowering_phase.finish();
             if(isolated&&lowering.existing_function_symbol(isolated)!=lowir::kNoId)
                 invocation.recheck->proof.reject("lowered-symbol");
+            if(strict&&!dormant_searches.empty()) {
+                // Observe while both the typed graph and the lowering symbol
+                // table live. Even a symbol without an emitted body is a use.
+                std::unordered_set<const sema::FunctionEntity*> unique;
+                bool closed=dormant_searches.size()==8&&strict->dormant_search_edges==5&&
+                    !invocation.strict_program&&!invocation.ownership&&!invocation.provisional_runtime&&
+                    !provider&&!importer&&!program_unit&&!program_sites&&!expected_collection;
+                for(const auto* f:dormant_searches)
+                    if(!f||!unique.insert(f).second||lowering.existing_function_symbol(f)!=lowir::kNoId)
+                        closed=false;
+                for(const auto& definition:emitted)if(unique.count(definition.entity))closed=false;
+                if(!closed) {
+                    strict->findings.push_back({"CXN0001","dormant byte search requires a closed non-emitted unit",path,0,0,true});
+                    return strict_result(invocation,*strict);
+                }
+                strict->dormant_search_not_lowered+=unique.size();
+            }
             if(program_sites&&!strict&&expected_provider) {
                 auto& numeric=program_sites->provider_layout;
                 numeric.error=expected_layout.error;

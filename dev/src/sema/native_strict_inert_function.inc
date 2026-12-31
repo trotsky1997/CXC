@@ -106,7 +106,7 @@
         if(!audit_numeric_traits()) {
             unknown(UINT32_MAX,"missing numeric trait definition or storage demand");return false;
         }
-        if(concepts_.identities.empty()&&sequence_.phase==Sequence::Initial&&!range_.active()&&dispatch_tags_.empty()&&element_steps_.empty()&&numeric_primaries_.empty()&&inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&
+        if(!forwards_.active()&&concepts_.identities.empty()&&sequence_.phase==Sequence::Initial&&!range_.active()&&dispatch_tags_.empty()&&element_steps_.empty()&&numeric_primaries_.empty()&&inert_functions_.empty()&&default_probes_.empty()&&inert_class_templates_.empty()&&
            iterator_traits_.empty()&&integral_guards_.empty()&&!has_shape_declarations())return true;
         if(!audit_pair_patterns()||!audit_integer_maps()||!audit_invocations())return false;
         for(const auto& [primary,projection]:enum_selectors_) {
@@ -122,7 +122,7 @@
                 unknown(primary->templ->definition->location,"missing checked pointer specialization of iterator traits");return false;
             }
         }
-        if(sequence_.list||!inert_class_templates_.empty()||!iterator_traits_.empty()||has_shape_declarations())
+        if(forwards_.active()||sequence_.list||!inert_class_templates_.empty()||!iterator_traits_.empty()||has_shape_declarations())
         for(const auto* cls:analyzer_.explicit_class_instantiations()) {
             if(!step(UINT32_MAX))return false;
             if(sequence_.list&&cls&&(sequence_primary(cls)||(cls->templ&&sequence_primary(cls->templ->pattern)))) {
@@ -134,7 +134,7 @@
             if(cls&&(iterator_traits_.contains(cls)||(cls->templ&&iterator_traits_.contains(cls->templ->pattern)))) {
                 unknown(UINT32_MAX,"explicit instantiation of type-only iterator traits");return false;
             }
-            if(!cls||inert_class_templates_.contains(cls)||(cls->templ&&inert_class_templates_.contains(cls->templ->pattern))) {
+            if(!cls||forwards_.contains(cls)||inert_class_templates_.contains(cls)||(cls->templ&&inert_class_templates_.contains(cls->templ->pattern))) {
                 unknown(UINT32_MAX,"explicit instantiation of a declaration-only class template");return false;
             }
         }
@@ -198,8 +198,9 @@
         const VariableEntity* probe=nullptr;
         const ClassEntity* instance=nullptr;
         bool valid_tag=true,valid_elements=true,valid_traits=true,valid_guard=true,valid_shape=true;
-        bool valid_range=true,valid_sequence=true;
+        bool valid_range=true,valid_sequence=true,valid_forward=true;
         const auto check_traits=[&](const SpecializationKey& key,const Entity* entity) {
+            valid_forward=forwards_.instance(key,entity);
             valid_sequence=!sequence_.list||sequence_instance(key,entity);
             valid_range=!range_.active()||range_.specialization(key,entity);
             valid_tag=tag_instance(key,entity);
@@ -207,12 +208,13 @@
             valid_traits=iterator_traits_.empty()||iterator_traits_instance(key,entity);
             valid_guard=integral_guards_.empty()||integral_guard_instance(key,entity);
             valid_shape=!has_shape_declarations()||shape_instance(key,entity);
-            return valid_sequence&&valid_range&&valid_tag&&valid_elements&&valid_traits&&valid_guard&&valid_shape&&
+            return valid_forward&&valid_sequence&&valid_range&&valid_tag&&valid_elements&&valid_traits&&valid_guard&&valid_shape&&
                 (numeric_instance(key,entity)||comparison_limits(key,entity));
         };
         if(!NativeStrictTemplateAudit::none_selected(analyzer_,inert_functions_,default_probes_,inert_class_templates_,record_formations_,
                                                      budget_,selected,probe,instance,check_traits)) {
-            if(!valid_sequence)unknown(UINT32_MAX,"specialization of declaration-only bounded integer sequence");
+            if(!valid_forward)unknown(UINT32_MAX,"unaccounted specialization of a declaration-only opaque template");
+            else if(!valid_sequence)unknown(UINT32_MAX,"specialization of declaration-only bounded integer sequence");
             else if(!valid_tag)unknown(UINT32_MAX,"specialization of declaration-only dispatch tag");
             else if(!valid_elements)unknown(UINT32_MAX,"specialization outside declaration-only element transformation");
             else if(!valid_range)unknown(UINT32_MAX,"specialization outside checked iterator range declarations");

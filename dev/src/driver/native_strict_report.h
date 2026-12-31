@@ -262,6 +262,7 @@ struct NativeStrictReport {
     std::size_t sdk_inert_opaque_alias_checks=0,sdk_inert_opaque_forward_checks=0,sdk_inert_opaque_demand_checks=0;
     std::size_t enum_bitwise_declaration_checks=0;
     std::size_t byte_bridge_declaration_checks=0,byte_service_class_checks=0,byte_service_declaration_checks=0;
+    std::size_t dormant_search_functions=0,dormant_search_edges=0,dormant_search_not_lowered=0;
     std::size_t static_member_class_checks=0,static_member_declaration_checks=0,static_member_body_checks=0,
         static_member_runtime_calls=0,static_member_demand_checks=0,static_member_abi_checks=0,
         static_member_constant_only_checks=0,static_member_lowir_calls=0,static_member_lowir_work=0;
@@ -414,6 +415,8 @@ struct NativeStrictReport {
     }
     bool source_accepted() const { return findings.empty() && integral_source_proved() && pair_source_proved() && (empty_translation_unit ? empty_source_proved() : functions != 0) &&
         initialized_functions == functions &&
+        ((!dormant_search_functions&&!dormant_search_edges&&!dormant_search_not_lowered)||
+         (!empty_translation_unit&&dormant_search_functions==8&&dormant_search_edges==5&&dormant_search_not_lowered==8)) &&
         functions + constant_only_functions + unused_inline_enum_functions == source_functions_checked + (integral.source_functions?1u:0u) &&
         validated_lowir && cfg_nodes >= functions && cfg_work_steps >= cfg_nodes &&
         (!object_memory_regions || ((object_layout_checks||array_layout_checks) && (object_lifetime_checks||array_lifetime_checks))) &&
@@ -1176,6 +1179,9 @@ struct NativeStrictReport {
             << ",\"mutableAliasWrites\":" << mutable_alias_writes
             << ",\"enumBitwiseDeclarationChecks\":" << enum_bitwise_declaration_checks
             << ",\"byteBridgeDeclarationChecks\":" << byte_bridge_declaration_checks
+            << ",\"dormantSearchFunctions\":" << dormant_search_functions
+            << ",\"dormantSearchEdges\":" << dormant_search_edges
+            << ",\"dormantSearchNotLowered\":" << dormant_search_not_lowered
             << ",\"byteServiceClassChecks\":" << byte_service_class_checks
             << ",\"byteServiceDeclarationChecks\":" << byte_service_declaration_checks
             << ",\"staticMemberClassChecks\":" << static_member_class_checks

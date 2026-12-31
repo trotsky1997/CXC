@@ -3,6 +3,7 @@
 #include "sema/native_strict_range_declarations.h"
 #include "sema/native_strict_list_declarations.h"
 #include "sema/native_strict_interface_declarations.h"
+#include "sema/native_strict_forward_declarations.h"
 #include "sema/native_strict_grouped_expected_declarations.h"
 #include "sema/native_strict_grouped_expected_runtime.h"
 #include "sema/native_expected_source_observer.h"
@@ -31,6 +32,9 @@ namespace sema {
 // contexts. Inspect Analyzer::specialize's actual cache once, charging
 // its entire capacity to the same per-unit Strict work budget.
 struct NativeStrictTemplateAudit {
+    static uint32_t default_point(const Analyzer& a,const TemplateHead* h,unsigned i) {
+        return a.added_default_ordinal(h,i);
+    }
     static bool descriptor(const Analyzer& a,const ClassEntity* c) {
         return a.is_initializer_list_template(c);
     }
@@ -358,6 +362,9 @@ class Check {
     using Interfaces=strict_interface::Declarations<Check>;
     friend Interfaces;
     Interfaces interfaces_{*this};
+    using ForwardDeclarations=strict_interface::Forwards<Check,NativeStrictTemplateAudit>;
+    friend ForwardDeclarations;
+    ForwardDeclarations forwards_{*this};
     NativeStrictScopeResult out_;
     const SemanticGraph& graph_;
     const unsigned edition_;
@@ -672,11 +679,11 @@ class Check {
         return true;
     }
     bool check_opaque_demand(const FunctionEntity* f) {
-        if(inert_opaque_classes_.empty()&&type_tags_.empty()&&iterator_traits_.empty()&&!interfaces_.active())return true;
+        if(inert_opaque_classes_.empty()&&type_tags_.empty()&&iterator_traits_.empty()&&!interfaces_.active()&&!forwards_.active())return true;
         if(!inert_opaque_classes_.empty())++out_.sdk_inert_opaque_demand_checks;
         bool declaration_only=false,interface_type=false;
         const auto blocked=[&](const ClassEntity* c) {
-            interface_type=interfaces_.contains(c);
+            interface_type=interfaces_.contains(c)||forwards_.contains(c);
             declaration_only=type_tags_.contains(c)||iterator_traits_.contains(c)||
                 (c&&c->templ&&iterator_traits_.contains(c->templ->pattern));
             return declaration_only||inert_opaque_classes_.contains(c)||interface_type;
@@ -722,8 +729,9 @@ class Check {
     void check_inert_demands() {
         interfaces_.finish();
         if(!audit_cv_compositions()||!audit_unary_predicates()||!audit_remove_pointer_patterns()||
-           !audit_integral_guards()||!audit_inert_functions())return;
-        if(!interfaces_.active()&&!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
+           !audit_integral_guards()||!audit_inert_functions()||!audit_dormant_searches())return;
+        forwards_.finish();
+        if(!forwards_.active()&&!interfaces_.active()&&!range_.active()&&numeric_primaries_.empty()&&deferred_byte_operations_.empty()&&inert_value_patterns_.empty()&&type_only_patterns_.empty()&&inert_byte_records_.empty()&&
            inert_opaque_classes_.empty()&&static_scalar_classes_.empty()&&inert_functions_.empty()&&
            default_probes_.empty()&&inert_class_templates_.empty()&&type_tags_.empty())return;
         const auto audit=[&](const DemandList* node) {
@@ -1347,6 +1355,7 @@ class Check {
     // but this proof neither requests layout nor admits object/pointer values.
     // Only exact direct tag lookup, never a spelling or trusted header.
 #include "sema/native_strict_static_services.inc"
+#include "sema/native_strict_dormant_search.inc"
 #include "sema/native_strict_enum_bitwise.inc"
 #include "sema/native_strict_namespace_constant.inc"
 #include "sema/native_strict_pair_source.inc"
@@ -3304,7 +3313,8 @@ class Check {
                     if(!f.body.ctor_initializer)observe_expected_provider_alias_prototype(f.declared,item.lexical);
                     break;
                 }
-                if(byte_bridge(f,entity)||enum_bit_operation(f,entity,item.lexical))break;
+                if(byte_bridge(f,entity)||enum_bit_operation(f,entity,item.lexical)||
+                   dormant_search(f,entity,item.lexical))break;
                 if(entity && entity->is_consteval) {register_immediate(f,entity);break;}
                 if(!entity || !entity->defined || entity->member || entity->templated || !f.body.body ||
                     f.body.try_block || f.body.ctor_initializer || !binding_identity(f.declared) || !entity->type ||
@@ -3364,6 +3374,7 @@ class Check {
                     !sequence_declaration(td,item.lexical)&&
                     !tag_template(td,item.lexical)&&
                     !element_declaration(td,item.lexical)&&
+                    !forwards_.declaration(td,item.lexical)&&
                     !numeric_template(td,item.lexical)&&
                     !invocation_declaration(td,item.lexical)&&
                     !unsigned_mapping(td,item.lexical)&&
@@ -3380,7 +3391,8 @@ class Check {
                 break;}
             case DeclKind::Alias:{const auto& a=static_cast<const AliasDecl&>(*d);
                 if(!summaries_) {
-                    if(!type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)&&
+                    if(!forwards_.policy_alias(a,item.lexical)&&
+                       !type_only_cv_result_alias(a)&&!type_only_remove_pointer_result_alias(a)&&
                        !expected_provider_declaration_alias(a,item.lexical))type_alias(a.declared,d->location);
                 } else if(grouped_observation_&&(type_only_cv_result_alias(a)||type_only_remove_pointer_result_alias(a)))
                     ++grouped_observation_->inert_aliases;

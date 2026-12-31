@@ -23,6 +23,7 @@ class Declarations {
         const FunctionEntity* observe=nullptr;
     };
     std::unordered_map<const ClassEntity*,Record> seen_;
+    const FunctionEntity* later_=nullptr;
     bool materialized_=false;
     uint32_t demand_=UINT32_MAX;
     static bool token(const DeclSpecifier& sp,TokenKind k) {
@@ -46,15 +47,16 @@ class Declarations {
         return true;
     }
     bool signature(const ClassEntity* c,const Binding* b,const FunctionEntity* f,const Declarator* w,
-                   unsigned n,bool cv,bool nt,bool over,bool priv=false) {
+                   unsigned n,bool cv,bool nt,bool over,bool priv=false,bool later=false) {
         if(!b||!f||b->kind!=BindingKind::Function||b->access!=(priv?Access::Private:Access::Public)||
            b->introduced_by_using||b->hidden||b->invisible||b->declared_in!=c->scope||!s.binding_identity(b)||
            f->owner!=c->scope||!f->has_implicit_object()||!f->name||f->name!=b->name||
            f->templated||f->explicit_object||f->is_static||f->deleted||f->pure||f->is_final||
            f->implicit||f->instantiated||f->is_consteval||f->is_constexpr||f->templ||f->template_parameters||
-           f->constraint_predicate||f->contracts||f->conversion||f->inherited||((f->inits||f->init_count)&&!f->defaulted)||
-           f->primary||f->scope||f->delegation||f->delegate||f->default_arguments||f->definition_location||
-           f->explicit_specialization||f->explicit_instantiation||f->extern_instantiation||f->body||
+           f->constraint_predicate||f->contracts||f->conversion||f->inherited||
+           ((f->inits||f->init_count)&&!f->defaulted&&!later)||
+           f->primary||f->default_arguments||(!later&&(f->scope||f->delegation||f->delegate||f->definition_location))||
+           f->explicit_specialization||f->explicit_instantiation||f->extern_instantiation||(!later&&f->body)||
            f->instantiation!=FactState::NotStarted||f->unanalyzed_body||!s.explicit_abi_supported(f)||
            f->builtin!=BuiltinFunction::None||f->internal_linkage||f->c_linkage||f->overrides_other_base||
            f->noexcept_pending||f->exception_spec!=nt||f->nothrow!=nt||s.graph_.throw_specification(f)||
@@ -65,7 +67,7 @@ class Declarations {
            w->name->last().has_arguments||w->name->last().template_keyword)return false;
         const auto& suffix=w->suffixes[0];
         const auto* params=suffix.parameters;
-        if(suffix.kind!=DeclaratorSuffixKind::Function||!params||params!=f->parameters||
+        if(suffix.kind!=DeclaratorSuffixKind::Function||!params||(!later&&params!=f->parameters)||
            params->has_defaults||params->ellipsis||params->parameters.size!=n||
            suffix.qualifiers.size!=unsigned(cv)+unsigned(nt)+unsigned(over))return false;
         const auto& q=suffix.qualifiers;
@@ -77,8 +79,21 @@ class Declarations {
         for(const auto* node=entry?entry->functions:nullptr;node;node=node->next) {
             if(!s.step(w->name->location))return false;
             if(s.function(node->binding)!=f)continue;
-            if(node->binding!=b||found)return false;
+            if(found)return false;
+            const auto* visible=node->binding;
+            if(visible!=b&&(!later||visible->ordinal!=b->ordinal||visible->name!=b->name||
+               visible->declared_in!=c->scope||visible->access!=b->access||visible->kind!=b->kind||
+               visible->hidden||visible->invisible||visible->introduced_by_using||!s.binding_identity(visible)))
+                return false;
             found=true;
+        }
+        // A later out-of-line definition may replace the entity's
+        // parameter names. Bind the original declaration separately and
+        // withhold acceptance until a body proof exists.
+        if(later) {
+            if(!f->defined||!f->body||!f->scope||f->scope->entity!=f||
+               !f->definition_location||f->definition_ordinal<=b->ordinal)return false;
+            if(!later_)later_=f;
         }
         if(invoked(f)&&!materialized_){materialized_=true;demand_=w->name->location;}
         return found;
@@ -150,9 +165,145 @@ class Declarations {
         r.observe=f;
         return true;
     }
+    const Scope* named_scope(const ClassEntity* c,const Name* n) {
+        if(!s.plain_name(n)||n->global||n->typename_keyword||n->components.size>5)return nullptr;
+        if(!n->qualified())return c->owner;
+        const auto* e=s.graph_.names.find(c->owner,c->name);
+        if(!e||!e->tag||e->tag->entity!=c)return nullptr;
+        const auto* ns=s.graph_.global;
+        for(unsigned i=0;i+1<n->components.size;++i) {
+            ns=s.invoke_namespace(ns,n->components[i],e->tag->ordinal);
+            if(!ns)return nullptr;
+        }
+        return ns;
+    }
+    bool field(const ClassEntity* c,const Decl* d,bool opaque) {
+        const auto* m=c->members;
+        if(c->member_count!=1||!m||m!=c->last_member||m->next||m->ordinal||m->packed||m->overlapping||
+           m->bit_field||m->access!=Access::Private||!m->variable||m->variable->kind!=EntityKind::Variable||d->kind!=DeclKind::Simple)return false;
+        const auto& decl=static_cast<const SimpleDecl&>(*d);
+        if(decl.attributes||decl.decomposition||decl.specifiers.size!=1||decl.declarators.size!=1||
+           decl.specifiers[0].kind!=DeclSpecKind::Name)return false;
+        const auto& x=decl.declarators[0];
+        const auto* b=x.declared;
+        const auto* v=static_cast<const VariableEntity*>(m->variable);
+        if(!b||b->kind!=BindingKind::Variable||b->access!=Access::Private||b->entity!=v||
+           b->name!=v->name||b->declared_in!=c->scope||!s.binding_identity(b)||v->owner!=c->scope||
+           b->hidden||b->invisible||b->introduced_by_using||v->data_member!=m||!v->member||
+           v->is_static||v->is_mutable||v->alignment_request||v->member_initializer||x.initializer)return false;
+        const auto* n=decl.specifiers[0].name;
+        const auto* owner=named_scope(c,n);
+        const auto* t=v->type;
+        if(!owner||t->cv)return false;
+        if(opaque) {
+            if(!s.cast_reference_declarator(x.declarator,TokenKind::OP_STAR,false,false)||
+               !s.expected_param_name(x.declarator->name,v->name)||t->kind!=TypeKind::Pointer)return false;
+            t=t->element;
+        }else if(!s.probe_name(x.declarator,b,c->scope,false))return false;
+        const auto* target=s.checked_type(t)&&t->kind==TypeKind::Class&&!t->cv?ClassOf(t):nullptr;
+        if(!target||target->owner!=owner||target->name!=n->last().identifier||!s.same_type(t,target->type))return false;
+        if(opaque)return s.inert_opaque_classes_.contains(target);
+        return seen_.contains(target)&&!target->dynamic;
+    }
+    static bool parameter(const ParameterDeclaration* p) {
+        return p&&!p->default_argument&&!p->explicit_object&&!p->c_register_storage&&!p->requirement_type_dependent;
+    }
+    // Parameter declarations use an unnamed declarator even though
+    // they are not abstract type-ids. Check the sole indirection itself.
+    bool parameter_pointer(const Declarator* w,TokenKind op,bool optional_name) {
+        if(!w||w->nested||w->attributes||w->pack!=PackPosition::None||w->c_prototype_star||
+           w->c_nested_type_attributes||!w->suffixes.empty()||w->pointers.size!=1||
+           (w->name&&(!optional_name||w->abstract||!s.plain_name(w->name)||w->name->qualified())))return false;
+        const auto& part=w->pointers[0];
+        return part.kind==op&&!part.alternative&&!part.class_name&&part.cv.empty()&&!part.atomic;
+    }
+    bool text_argument(const ParameterDeclaration* p,const Type* t) {
+        return parameter(p)&&p->specifiers.size==2&&token(p->specifiers[0],TokenKind::KW_CONST)&&
+            token(p->specifiers[1],TokenKind::KW_CHAR)&&text_type(t)&&p->declarator&&
+            parameter_pointer(p->declarator,TokenKind::OP_STAR,true);
+    }
+    bool length_argument(const ClassEntity* c,const ParameterDeclaration* p,const Type* t) {
+        if(!parameter(p)||p->specifiers.size!=1||p->specifiers[0].kind!=DeclSpecKind::Name||
+           !s.checked_type(t)||t->kind!=TypeKind::Fundamental||t->cv||
+           t->fundamental!=FundamentalType::UnsignedLongInt||FundamentalTypeSize(t->fundamental,t->target)!=8||
+           !(s.selector_empty_declarator(p->declarator)||s.iterator_name(p->declarator,false)))return false;
+        const auto* n=p->specifiers[0].name;
+        const auto* ns=named_scope(c,n);
+        const auto* e=ns?s.graph_.names.find(ns,n->last().identifier):nullptr;
+        const auto* b=e&&!e->value?e->type:nullptr;
+        return b&&b->kind==BindingKind::TypeAlias&&b->declared_in==ns&&!b->aligned_alias&&
+            s.binding_identity(b)&&s.same_type(t,b->type);
+    }
+    bool const_reference(const ClassEntity* c,const ParameterDeclaration* p,const Type* t,bool self) {
+        if(!parameter(p)||p->specifiers.size!=2||!token(p->specifiers[0],TokenKind::KW_CONST)||
+           p->specifiers[1].kind!=DeclSpecKind::Name||!s.checked_type(t)||t->kind!=TypeKind::LValueReference||
+           t->cv||!s.checked_type(t->element)||t->element->cv!=kConst||
+           !parameter_pointer(p->declarator,TokenKind::OP_AMP,false))return false;
+        const auto* n=p->specifiers[1].name;
+        if(!s.plain_name(n)||n->qualified())return false;
+        if(self)return s.expected_param_name(n,c->name)&&s.same_type(t->element->unqualified,c->type);
+        const auto* e=s.graph_.names.find(c->owner,n->last().identifier);
+        return e&&e->type&&s.forwards_.alias(e->type)&&s.same_type(e->type->type,t->element->unqualified);
+    }
+    enum Param { Text, Sized, Copy, String };
+    bool construct(const ClassEntity* c,const Decl* piece,Param form,bool priv=false) {
+        if(piece->kind!=DeclKind::SpecialMember)return false;
+        const auto& d=static_cast<const SpecialMemberDecl&>(*piece);
+        const auto* f=s.function(d.declared);
+        const auto& specs=d.specifiers;
+        const bool typed=form==String;
+        const bool copy=form==Copy;
+        const bool explicit_form=form==Text||typed;
+        const bool later=typed&&f&&f->defined;
+        if(!signature(c,d.declared,f,d.declarator,form==Sized?2:1,false,copy,false,priv,later)||
+           !special_name(d,c,true)||d.initializer||!f->constructor||f->destructor||(f->defined&&!later)||
+           f->is_operator||f->is_explicit!=explicit_form||f->defaulted||f->synthesized||f->is_virtual||
+           f->overridden||f->is_inline!=typed||f->inline_member||!IsVoid(f->type->element)||
+           f->copy_kind!=(copy?CopyKind::CopyConstructor:CopyKind::None)||
+           specs.size!=unsigned(explicit_form)+unsigned(typed)||(typed&&!token(specs[0],TokenKind::KW_INLINE))||
+           (explicit_form&&!token(specs[typed],TokenKind::KW_EXPLICIT)))return false;
+        const auto& p=d.declarator->suffixes[0].parameters->parameters;const auto* t=f->type;
+        if(typed||copy)return const_reference(c,p[0],t->params[0],copy);
+        return text_argument(p[0],t->params[0])&&(form!=Sized||length_argument(c,p[1],t->params[1]));
+    }
+    bool assign(const ClassEntity* c,const Decl* piece) {
+        if(piece->kind!=DeclKind::Simple)return false;
+        const auto& d=static_cast<const SimpleDecl&>(*piece);
+        if(d.attributes||d.decomposition||d.specifiers.size!=1||d.specifiers[0].kind!=DeclSpecKind::Name||
+           !s.expected_param_name(d.specifiers[0].name,c->name)||d.declarators.size!=1)return false;
+        const auto& var=d.declarators[0];const auto* w=var.declarator;
+        const auto* f=s.function(var.declared);
+        if(!signature(c,var.declared,f,w,1,false,true,false)||var.initializer||!f->is_operator||
+           f->operator_token!=TokenKind::OP_ASS||f->copy_kind!=CopyKind::CopyAssignment||f->constructor||
+           f->destructor||f->is_explicit||f->defaulted||f->defined||f->synthesized||f->is_virtual||
+           f->overridden||f->is_inline||f->inline_member||w->pointers.size!=1||
+           w->name->last().kind!=NameComponentKind::Operator||w->name->last().op!=TokenKind::OP_ASS)return false;
+        const auto& op=w->pointers[0];
+        const auto* result=f->type->element;
+        return op.kind==TokenKind::OP_AMP&&!op.alternative&&!op.class_name&&!op.atomic&&op.cv.empty()&&
+            result->kind==TypeKind::LValueReference&&!result->cv&&s.same_type(result->element,c->type)&&
+            const_reference(c,f->parameters->parameters[0],f->type->params[0],true);
+    }
+    bool message_interface(Record& r,const ClassSpecifier& w,const Record* base) {
+        const auto* c=r.type;const auto& m=w.members;
+        if(!base) {
+            return !c->dynamic&&!c->polymorphic&&!c->virtuals&&m.size==8&&field(c,m[0],true)&&access(m[1])&&
+                construct(c,m[2],Text)&&construct(c,m[3],Sized)&&construct(c,m[4],Copy)&&
+                assign(c,m[5])&&destructor(r,m[6],nullptr,false)&&observer(r,m[7],nullptr,false);
+        }
+        const bool owns=m.size==9;
+        if(owns) {
+            if(!base->create||!field(c,m[0],false)||!construct(c,m[1],Sized,true))return false;
+        }else if(m.size!=6||!base->type->member_count||c->member_count||c->members||c->last_member)return false;
+        unsigned i=owns?2:0;
+        if(!access(m[i])||!construct(c,m[i+1],Text)||!construct(c,m[i+2],String)||
+           !construct(c,m[i+3],Copy)||!assign(c,m[i+4])||!destructor(r,m[i+5],base,true))return false;
+        if(!owns)r.observe=base->observe;
+        return (!owns||observer(r,m[i+6],base,true))&&virtual_members(r);
+    }
     bool simple_interface(Record& r,const ClassSpecifier& w,const Record* base) {
         const auto& m=w.members;
-        return m.size==4&&!r.type->member_count&&access(m[0])&&
+        return m.size==4&&!r.type->members&&!r.type->last_member&&!r.type->member_count&&(!base||base->create)&&access(m[0])&&
             default_constructor(r,m[1],base)&&destructor(r,m[2],base,true)&&observer(r,m[3],base,true);
     }
     bool hierarchy(const ClassEntity* c,const ClassSpecifier& w,const Record*& base) {
@@ -186,6 +337,7 @@ public:
     void finish() {
         // Also reject materializations recorded in bodies not reached by
         // the current runtime root walk. A deferred demand is not a proof.
+        if(later_)s.unknown(later_->definition_location-1,"out-of-line constructor lacks an independent body proof");
         if(materialized_)s.unknown(demand_,"member demand on declaration-only interface requires a runtime proof");
     }
     bool declaration(const ClassDecl& d,const Scope* owner) {
@@ -194,7 +346,7 @@ public:
            d.specifier.kind!=DeclSpecKind::Class)return false;
         const auto* w=d.specifier.class_specifier;
         if(!w||w->key!=TokenKind::KW_CLASS||w->final||w->pack||w->attributes||w->storage||
-           w->members.size!=4||!Source::plain_name(w->name)||w->name->qualified()||w->name->typename_keyword)return false;
+           w->members.size<4||w->members.size>9||!Source::plain_name(w->name)||w->name->qualified()||w->name->typename_keyword)return false;
         const auto* entry=s.graph_.names.find(owner,w->name->last().identifier);
         const auto* tag=entry&&entry->type==entry->tag&&!entry->value?entry->tag:nullptr;
         if(!tag||!tag->entity||tag->entity->kind!=EntityKind::Class||tag->kind!=BindingKind::Type||
@@ -204,14 +356,17 @@ public:
         if(c->templ||!c->complete||c->anonymous||c->owner!=owner||c->name!=tag->name||c->key!=w->key||
            !c->scope||c->scope->parent!=owner||c->scope->kind!=ScopeKind::Class||c->scope->directives||
            c->scope->entity!=c||!c->not_aggregate||!c->user_declared_constructor||c->empty||
-           c->members_initialized||c->members||c->last_member||c->dependent_bases||c->inherits_constructors||
+           c->members_initialized||c->dependent_bases||c->inherits_constructors||
            c->has_conversion_functions||c->pack||c->packed||c->may_alias||c->alignment_request||
            c->layout!=FactState::NotStarted||!s.checked_type(c->type)||c->type->cv||
            c->type->target!=target_model::Target::Linux||ClassOf(c->type)!=c)return false;
         for(auto* m:w->members)if(!m||!s.step(m->location))return false;
         Record r{c};
         const Record* base=nullptr;
-        if(!hierarchy(c,*w,base)||!simple_interface(r,*w,base)||!virtual_members(r))return false;
+        if(!hierarchy(c,*w,base))return false;
+        if(w->members.size==4) {
+            if(!simple_interface(r,*w,base)||!virtual_members(r))return false;
+        }else if(!message_interface(r,*w,base))return false;
         for(const auto* f:{c->copy_constructor,c->move_constructor,c->copy_assignment,c->move_assignment})
             if(invoked(f)&&!materialized_){materialized_=true;demand_=d.location;}
         if(!seen_.emplace(c,r).second)return false;

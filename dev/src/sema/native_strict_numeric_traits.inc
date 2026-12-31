@@ -33,6 +33,7 @@
             return spec.keyword==TokenKind::KW_CLASS&&!name->last().has_arguments&&
                 probe_head(t,f->head,scope,owner)&&numeric_primaries_.emplace(primary,0).second;
         }
+        if(forwards_.transfer_numeric(primary)&&!numeric_primaries_.emplace(primary,0).second)return false;
         auto it=numeric_primaries_.find(primary);
         if(it==numeric_primaries_.end()||!t.parameters->parameters.empty()||!name->last().has_arguments||
            name->last().arguments.size!=1||name->last().arguments[0].pack||
