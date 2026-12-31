@@ -1308,8 +1308,7 @@ void write_program(const Program& program, std::string& out)
 	writer.write();
 }
 
-void write_definition_observation(
-	const Program& program, SymbolId id, std::string& boundary, std::string& definition)
+void write_definition_observation(const Program& program, SymbolId id, std::string& boundary, std::string& definition)
 {
 	const auto& symbol = program.symbols[id];
 	Writer(program, boundary).observed_boundary(symbol);

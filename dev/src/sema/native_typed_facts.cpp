@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sema/native_typed_facts.h"
 #include "sema/native_definition_facts.hpp"
-#include "sema/native_impact_facts.hpp"
 #include "sema/native_observed_declarations.hpp"
 #include "sema/native_borrow_facts.hpp"
 #include "sema/editor_walk.h"
@@ -132,10 +131,10 @@ public:
         exprs_.push_back(std::move(x));++r_.work.expressions;
     }
     void definitions(std::ostream& out,const SemanticGraph* graph,bool imported) const {
-        native_definition_detail::Definitions(unit_,graph,entity_ids_).write(out,imported,r_.work.direct_calls);
+        native_definition_detail::write_definition_facts(out,unit_,graph,entity_ids_,imported,r_.work.direct_calls);
     }
     void borrows(std::ostream& out,const SemanticGraph& graph) const {
-        native_borrow_detail::BorrowFacts(unit_,graph,entity_ids_).write(out,entities_);
+        native_borrow_detail::write_borrow_facts(out,unit_,graph,entity_ids_,entities_);
     }
     bool finish(std::ostream& out,const std::vector<std::string>& deps,const std::vector<NativeTypedImport>& imports)
     {
@@ -296,7 +295,7 @@ bool NativeTypedFactsReport::collect(const syntax::SyntaxUnit& unit,const std::s
             return false;
         }
         BoundedBuffer buffer;std::ostream stream(&buffer);
-        native_impact_detail::Impact{}.write(stream,unit,graph,work);
+        native_definition_detail::write_impact_facts(stream,unit,graph,work,source);
         native_impact_detail::write_declaration_observations(stream,unit,graph,source);
         if(!stream){error="native impact facts serialization budget exceeded";return false;}
         semantic_json=std::move(buffer.bytes);

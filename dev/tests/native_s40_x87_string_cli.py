@@ -67,7 +67,14 @@ def main():
         check = NativeCheck(args.compiler, args.directory / str(edition), args.runner, edition=edition)
         check.headers.mkdir()
         cases = check.headers / "x87_cases.inc"
-        cases.write_text("".join(f"{{0x{m:x}ULL, 0x{bits:x}}},\n" for m, bits in rows))
+        cases.write_text("""#pragma once
+struct Number {
+    unsigned long long significand;
+    unsigned short sign_exponent;
+};
+
+constexpr Number corpus[] = {
+""" + "".join(f"{{0x{m:x}ULL, 0x{bits:x}}},\n" for m, bits in rows) + "};\n")
         with localcontext() as context:
             context.prec = 12000  # even the smallest exponent's midpoint is exact
             expected = "".join(spelling(m, bits, edition) + "\n" for m, bits in rows).encode("ascii")

@@ -18,30 +18,6 @@ template<class To> void accepts_pointer(To*) noexcept;
 template<class To,class From>
 using implicit_pointer = decltype(accepts_pointer<To>(cx::rt::declval<From*>()));
 
-struct control {
-    using action=void (*)(control*) noexcept;
-    strong_count strong;
-    // One implicit observer belongs to the group of live strong owners.
-    // Keep it until destruction completes. An embedded weak_ptr may itself
-    // drop the final explicit observer during the object's destructor.
-    strong_count observers;
-    action dispose;
-    action reclaim;
-    control(action destroy,action free) noexcept : dispose(destroy),reclaim(free) {}
-    void observe() noexcept {
-        if(!observers.try_retain())__builtin_trap();
-    }
-    void unobserve() noexcept {
-        if(observers.release_one()==1)reclaim(this);
-    }
-    void release() noexcept {
-        if(strong.release_one()==1){
-            dispose(this);
-            unobserve();
-        }
-    }
-};
-
 // When adoption starts from new U, retain U even when an adjusted base
 // pointer or a const/void view is exposed. Weak handles hold only this
 // control after the concrete object's separate allocation is released.

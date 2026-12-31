@@ -2,17 +2,9 @@
 #include <string>
 #include <cstring>
 #include <unistd.h>
+#include "x87_cases.inc"
 
 static_assert(sizeof(long double) == 16 && __LDBL_MANT_DIG__ == 64 && __LDBL_MAX_EXP__ == 16384);
-
-struct Number {
-    unsigned long long significand;
-    unsigned short sign_exponent;
-};
-
-constexpr Number corpus[] = {
-#include "x87_cases.inc"
-};
 
 int main() {
 #if __cplusplus > 202302L
