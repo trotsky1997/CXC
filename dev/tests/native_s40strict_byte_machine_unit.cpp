@@ -73,6 +73,7 @@ unsigned selection(lowir::Program& p,NativeStrictArithmeticAbi& audit) {
             }
             ++helpers;
         }
+        U32* first_text=nullptr;
         for(auto& inst:mir.insts) {
             if(inst.op==Op::CopyBytes) {
                 change(inst.aux,8u);
@@ -90,6 +91,14 @@ unsigned selection(lowir::Program& p,NativeStrictArithmeticAbi& audit) {
                 ++packs;
             }
             if(inst.op==Op::Mov&&inst.ops[1].kind==OperandKind::Symbol) {
+                auto& target=inst.ops[1].symbol;
+                if(!first_text)first_text=&target;
+                else if(*first_text!=target) {
+                    std::swap(*first_text,target);
+                    require(!verify().supported(),"accepted exchanged literal addresses");
+                    ++negatives;
+                    std::swap(*first_text,target);
+                }
                 change(inst.ops[1].symbol,id);
                 change(inst.ops[1].disp,1);
                 ++texts;

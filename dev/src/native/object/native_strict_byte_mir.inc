@@ -118,11 +118,13 @@
         const auto& v=m.insts;
         const auto role=plan.identity.role;
         if(role==Role::ByteAggregate)return byte_helper();
-        std::unordered_map<uint32_t,unsigned> pending;
+        // O0 preserves these sites in emission order. A multiset would
+        // silently accept exchanging the literals of two switch arms.
+        std::vector<uint32_t> pending;
         for(const auto& inst:body.instructions) {
             if(inst.op==lowir::Opcode::Addr&&inst.ops[0].kind==lowir::ValueKind::Symbol) {
                 if(role!=Role::ByteText||inst.sub||inst.ops[0].index>=program_.symbols.size())return false;
-                ++pending[inst.ops[0].index];
+                pending.push_back(inst.ops[0].index);
             }
         }
         const int32_t bottom=int32_t(std::popcount(m.preserve_mask))*8-int32_t(m.stack_size);
@@ -209,9 +211,8 @@
                         if(role!=Role::ByteText||op.nops!=2||i+2!=end||v[i+1].op!=Op::Ret||
                            !reg_is(a,RAX)||!reg_is(v[i+1].ops[0],RAX)||x.disp||
                            x.access!=SymbolAccess::Direct)return false;
-                        auto it=pending.find(x.symbol);
-                        if(it==pending.end()||!it->second)return false;
-                        if(!--it->second)pending.erase(it);
+                        if(plan.addresses.size()>=pending.size()||
+                           pending[plan.addresses.size()]!=x.symbol)return false;
                         const auto& s=program_.symbols[x.symbol];
                         if(s.kind!=lowir::SymbolKind::GlobalDefinition||s.metadata.object||
                            s.metadata.binding!=ir_model::SBM_INTERNAL||s.metadata.storage!=ir_model::GSM_READONLY||
@@ -272,7 +273,7 @@
             const auto last=v[end-1].op;
             if(last!=Op::Jmp&&last!=Op::Ret&&last!=Op::JumpTable)return false;
         }
-        return targets==m.jump_targets.size()&&pending.empty()&&
+        return targets==m.jump_targets.size()&&pending.size()==plan.addresses.size()&&
                (role==Role::ByteText)==!plan.addresses.empty()&&
                (role==Role::ByteRecord)==(packed&&plan.aggregate_calls);
     }
