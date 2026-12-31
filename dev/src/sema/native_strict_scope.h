@@ -161,7 +161,7 @@ struct NativeStrictScopeResult
     std::vector<const FunctionEntity*> dormant_count_functions;
     const VariableEntity* dormant_count_limit=nullptr;
     std::size_t dormant_count_edges=0,dormant_count_links=0,dormant_count_atomics=0,dormant_count_callbacks=0;
-    std::vector<const FunctionEntity*> dormant_text_functions,dormant_text_callees;
+    std::vector<const FunctionEntity*> dormant_text_functions,dormant_text_callees,dormant_text_bridges;
     std::vector<const VariableEntity*> dormant_text_tables;
     std::size_t dormant_text_calls=0,dormant_text_literals=0;
     std::vector<NativeStrictCallEdge> static_member_calls;

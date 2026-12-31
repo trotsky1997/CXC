@@ -1458,6 +1458,26 @@ def checked_unique_declarations(s):
     return actual==(0,0,0,0) or ("emptyTranslationUnit" not in s and actual==(36,8,10,36))
 
 
+def checked_text_queries(s):
+    """Match the two C prototypes against the query and optional byte-service closures."""
+    names=("Functions","Tables","Calls","Literals","NotLowered","TablesNotLowered",
+           "CalleesNotLowered","Bridges","BridgesAbsent")
+    fields=tuple("dormantText"+suffix for suffix in names)
+    keys={k for k in s if k.startswith("dormantText") and not k.startswith("dormantTextFold")}
+    if not keys:
+        return True
+    if keys!=set(fields) or any(type(s[k]) is not int for k in fields):
+        return False
+    values=tuple(s[k] for k in fields)
+    if not any(values):
+        return True
+    literals,bridges=values[3],values[7]
+    if bridges and (type(s.get("byteServiceClassChecks")) is not int or s["byteServiceClassChecks"]<=0):
+        return False
+    return ("emptyTranslationUnit" not in s and 7<=literals<=195 and bridges in (0,2)
+            and values==(3,2,4,literals,3,2,2,bridges,bridges))
+
+
 def checked_text_fold(s):
     fields=("dormantTextFoldFunctions","dormantTextFoldEdges","dormantTextFoldAbsent")
     keys={k for k in s if k.startswith("dormantTextFold")}
@@ -1551,7 +1571,7 @@ def checked_evidence(policy,s,diag,dep,source,obj):
     if (not checked_constant_bodies(s) or not checked_empty_storage(s) or not checked_inline_storage(s)
             or not checked_unused_terminators(s) or not checked_exception_handles(s) or
             not checked_shared_declarations(s) or not checked_throw_declarations(s) or
-            not checked_text_fold(s) or
+            not checked_text_queries(s) or not checked_text_fold(s) or
             not checked_scalar_projections(s) or not checked_string_declarations(s) or
             not checked_unique_declarations(s) or not checked_float_predicates(s) or
             not checked_view_methods(s) or not checked_decimal_methods(s) or not checked_borrowed_table(s)):

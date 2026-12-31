@@ -14,6 +14,7 @@
         const Scope* services=nullptr;
         const FunctionEntity* compare=nullptr;
         const FunctionEntity* measure=nullptr;
+        const Expr* sites[4]={};
         unsigned literals=0,calls=0;
     };
     Query query_switch_,query_index_,query_match_;
@@ -60,6 +61,7 @@
             from==A::String||from==A::Array?LvalueTransform::ArrayToPointer:
             lvalue?LvalueTransform::LvalueToRvalue:LvalueTransform::None;
         const auto second=to==A::Bytes?ValueConversion::PointerToVoid:
+            from==A::Size&&to==A::Bool?ValueConversion::Boolean:
             (from==A::Int&&(to==A::Uint||to==A::Size))||(from==A::Uint&&to==A::Size)?
                 ValueConversion::IntegralConversion:ValueConversion::None;
         return pair_standard(c)&&!c->argument&&!c->constructor&&!c->rvalue_reference&&c->initialization==init&&
@@ -252,7 +254,8 @@
         auto& service=compare?q.compare:q.measure;
         if(!name||query_namespace(q,name)!=q.services||name->last().identifier!=f->name||
            !query_lookup(q.services,f,true)||(service&&service!=f))return nullptr;
-        service=f;++q.calls;
+        if(q.calls>=4)return nullptr;
+        q.sites[q.calls++]=e;service=f;
         return &call;
     }
     const CallExpr* query_zero(Query& q,const Expr* e) {
@@ -415,6 +418,7 @@
         slot=q;
         return true;
     }
+#include "sema/native_strict_text_services.inc"
     bool audit_dormant_text() {
         const auto& sw=query_switch_;
         const auto& idx=query_index_;
@@ -430,14 +434,19 @@
         }
         // Neither deduplication of repeated root demands nor an additional
         // address use may conceal a foreign observer of a C callee.
-        if(m.compare->odr_use_observations!=3||m.measure->odr_use_observations!=1)
+        if(!query_service_edges(m))
             return fail("extra use of a dormant text-query C callee");
         unsigned seen=0;
         for(const auto* node=graph_.root_demands;node;node=node->next) {
             if(!step(UINT32_MAX))return false;
             const unsigned mask=node->function==m.compare?1:node->function==m.measure?2:0;
             if(!mask)continue;
-            if(!node->call||node->function->demand_node!=node||(seen&mask))
+            // Header order can place the service demand after the root.
+            // Only one of those two validated nodes can be the last use.
+            const auto* other=out_.dormant_text_bridges.empty()?nullptr:
+                out_.dormant_text_bridges[mask==1]->demands;
+            const auto* last=node->function->demand_node;
+            if(!node->call||!last||(last!=node&&last!=other)||(seen&mask))
                 return fail("unmatched dormant text-query call");
             seen|=mask;
         }
